@@ -254,23 +254,17 @@ function shouldTriggerFailover(status, errorText = '') {
 }
 
 async function proxyOrDirectFetch(targetUrl, { method = 'POST', headers = {}, body } = {}) {
-  const isLocalDev =
-    typeof window !== 'undefined' &&
-    ['localhost', '127.0.0.1'].includes(window.location.hostname);
-
-  if (isLocalDev) {
-    try {
-      const proxyRes = await fetch('/api/x-proxy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetUrl, method, headers, body }),
-      });
-      if (proxyRes.status !== 404) {
-        return proxyRes;
-      }
-    } catch {
-      // Fall back to direct fetch if proxy is unavailable
+  try {
+    const proxyRes = await fetch('/api/x-proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetUrl, method, headers, body }),
+    });
+    if (proxyRes.status !== 404) {
+      return proxyRes;
     }
+  } catch {
+    // Fall back to direct fetch if /api/x-proxy is unavailable
   }
 
   return fetch(targetUrl, {
