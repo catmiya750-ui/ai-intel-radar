@@ -1,6 +1,10 @@
 node_modules/
 dist/
 .env
-.env.local
+.env.*
+*.env
+*.key
+secrets.*
+ai-tech-intel-radar-settings-*.json
 .DS_Store
 *.log
