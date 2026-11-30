@@ -562,7 +562,7 @@ export default function FoundersSocialsTab({
           </div>
         ) : xViewMode === 'grouped' ? (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {filteredAccounts.map((entry) => {
+            {filteredAccounts.map((entry, idx) => {
               const rawTweets = effectiveTweetsByHandle[entry.handle] || [];
               const { kept } = filterAiTweets(rawTweets, {
                 strict: strictAiFilter,
@@ -572,7 +572,9 @@ export default function FoundersSocialsTab({
               return (
                 <div
                   key={entry.handle}
-                  className="rounded-2xl bg-slate-900/60 border border-slate-800/90 p-4 space-y-3 flex flex-col"
+                  className={`rounded-xl bg-zinc-900/90 hover:border-zinc-700 border border-zinc-800/80 p-4 space-y-3 flex flex-col transition-colors ${
+                    idx >= 6 ? 'deferred-card' : ''
+                  }`}
                 >
                   <div className="space-y-1.5 pb-2.5 border-b border-slate-800/80">
                     <div className="flex items-start justify-between gap-2">

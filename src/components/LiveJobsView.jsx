@@ -363,7 +363,7 @@ export default function LiveJobsView({
             <Briefcase className="h-4 w-4 text-emerald-400" />
             Live MNC &amp; Startup Jobs
           </span>
-          <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">
+          <span className="text-[11px] tabular-nums px-2.5 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">
             {filteredJobs.length} Open Roles · {filteredCompanies.length} Companies
           </span>
           <span className="text-[11px] text-zinc-400">
@@ -427,13 +427,13 @@ export default function LiveJobsView({
         </div>
 
         {/* Company Group Pills */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap">
           {COMPANY_GROUP_PILLS.map((pill) => (
             <button
               key={pill.id}
               type="button"
               onClick={() => setCompanyGroup(pill.id)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors cursor-pointer ${
+              className={`rounded-md px-2.5 py-1 text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
                 companyGroup === pill.id
                   ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
                   : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:text-zinc-200'
@@ -590,7 +590,7 @@ export default function LiveJobsView({
           />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {filteredJobs.slice(0, 80).map((job) => {
+            {filteredJobs.slice(0, 80).map((job, idx) => {
               const isExpanded = expandedJobIds.has(job.id);
               const isBookmarked = bookmarkedUrls.has(job.applyUrl);
               const bookmarkPayload = {
@@ -605,7 +605,9 @@ export default function LiveJobsView({
               return (
                 <article
                   key={job.id}
-                  className="rounded-xl bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 p-4 flex flex-col justify-between gap-3 transition-colors"
+                  className={`rounded-xl bg-zinc-900/90 hover:border-zinc-700 border border-zinc-800/80 p-4 flex flex-col justify-between gap-3 transition-colors ${
+                    idx >= 6 ? 'deferred-card' : ''
+                  }`}
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -712,7 +714,7 @@ export default function LiveJobsView({
         )
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filteredCompanies.map((company) => {
+          {filteredCompanies.map((company, idx) => {
             const companyEntry = jobsCache.companies?.[company.id];
             const companyJobs = (companyEntry?.jobs || []).filter(
               (j) =>
@@ -729,7 +731,9 @@ export default function LiveJobsView({
             return (
               <div
                 key={company.id}
-                className="rounded-xl bg-zinc-900/60 border border-zinc-800 p-4 flex flex-col justify-between gap-3"
+                className={`rounded-xl bg-zinc-900/90 hover:border-zinc-700 border border-zinc-800/80 p-4 flex flex-col justify-between gap-3 transition-colors ${
+                  idx >= 6 ? 'deferred-card' : ''
+                }`}
               >
                 <div className="space-y-2.5">
                   <div className="flex items-start justify-between gap-2">

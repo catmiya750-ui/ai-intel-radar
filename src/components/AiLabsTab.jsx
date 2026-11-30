@@ -448,12 +448,14 @@ export default function AiLabsTab({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {filteredItems.map((item) => {
+            {filteredItems.map((item, idx) => {
               const isBookmarked = bookmarkedUrls.has(item.url);
               return (
                 <article
                   key={item.id}
-                  className="rounded-xl bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 p-4 flex flex-col justify-between gap-3 transition-colors"
+                  className={`rounded-xl bg-zinc-900/90 hover:border-zinc-700 border border-zinc-800/80 p-4 flex flex-col justify-between gap-3 transition-colors ${
+                    idx >= 6 ? 'deferred-card' : ''
+                  }`}
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2 flex-wrap">

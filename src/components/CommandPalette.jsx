@@ -203,7 +203,7 @@ export default function CommandPalette({
         aria-modal="true"
         aria-label="Command Palette"
         onKeyDown={handleKeyDown}
-        className="relative z-10 w-full max-w-2xl rounded-xl bg-zinc-900 border border-zinc-800 shadow-2xl overflow-hidden"
+        className="relative z-10 w-full max-w-2xl rounded-xl bg-zinc-900 border border-zinc-800 shadow-2xl overflow-hidden animate-palette-in"
       >
         {/* Search Input */}
         <div className="flex items-center gap-3 px-4 py-3 border-b border-zinc-800">

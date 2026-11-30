@@ -29,7 +29,7 @@ export default function EntityDrawer({
     <div className="fixed inset-0 z-50 flex justify-end">
       {/* Dimmed Backdrop */}
       <div
-        className="fixed inset-0 bg-black/70 backdrop-blur-xs transition-opacity"
+        className="fixed inset-0 bg-black/70 backdrop-blur-xs drawer-scroll-contain transition-opacity duration-150"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -39,7 +39,7 @@ export default function EntityDrawer({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative z-10 w-full lg:w-[70vw] max-w-4xl bg-zinc-950 border-l border-zinc-800 shadow-2xl flex flex-col h-full"
+        className="relative z-10 w-full lg:w-[70vw] max-w-4xl bg-zinc-950 border-l border-zinc-800 shadow-2xl flex flex-col h-full animate-drawer-in"
       >
         {/* Standardized Crunchbase/Koyfin Entity Header */}
         <div className="px-5 sm:px-6 py-4 border-b border-zinc-800 bg-zinc-950/95 shrink-0 space-y-4">
@@ -76,11 +76,11 @@ export default function EntityDrawer({
               {kpis.map((kpi) => (
                 <div
                   key={kpi.label}
-                  className="rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2"
+                  className="rounded-lg bg-zinc-900/90 border border-zinc-800/80 px-3 py-2 min-h-[54px]"
                 >
                   <div className="text-[11px] text-zinc-400">{kpi.label}</div>
                   <div
-                    className={`text-sm font-semibold mt-0.5 truncate ${
+                    className={`text-sm font-semibold tabular-nums mt-0.5 truncate ${
                       kpi.valueClass || 'text-zinc-100'
                     }`}
                   >
@@ -123,7 +123,7 @@ export default function EntityDrawer({
         </div>
 
         {/* Scrollable Drawer Body */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5">
+        <div className="flex-1 overflow-y-auto drawer-scroll-contain px-5 sm:px-6 py-5 space-y-5">
           {children}
         </div>
       </div>

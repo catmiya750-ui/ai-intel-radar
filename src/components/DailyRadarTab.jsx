@@ -133,36 +133,36 @@ export default function DailyRadarTab({
 
       {/* Quick-Stat Bar (4 Tiles) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-2xl bg-slate-900/60 border border-slate-800/90 p-4 flex items-center justify-between">
+        <div className="rounded-xl bg-zinc-900/90 border border-zinc-800/80 p-4 min-h-[88px] flex items-center justify-between">
           <div>
-            <div className="text-xs font-medium text-slate-400">
+            <div className="text-xs font-medium text-zinc-400">
               Total Articles Tracked
             </div>
-            <div className="text-2xl font-bold text-slate-100 mt-1">
+            <div className="text-2xl font-bold tabular-nums text-zinc-100 mt-1">
               {totalArticles}
             </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">
+            <div className="text-[11px] text-zinc-500 mt-0.5">
               Labs, News &amp; Builders
             </div>
           </div>
-          <div className="h-10 w-10 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400">
+          <div className="h-10 w-10 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-300">
             <Newspaper className="h-5 w-5" />
           </div>
         </div>
 
-        <div className="rounded-2xl bg-slate-900/60 border border-slate-800/90 p-4 flex items-center justify-between">
+        <div className="rounded-xl bg-zinc-900/90 border border-zinc-800/80 p-4 min-h-[88px] flex items-center justify-between">
           <div>
-            <div className="text-xs font-medium text-slate-400">
+            <div className="text-xs font-medium text-zinc-400">
               New Papers Today
             </div>
-            <div className="text-2xl font-bold text-slate-100 mt-1">
+            <div className="text-2xl font-bold tabular-nums text-zinc-100 mt-1">
               {newPapersCount}
             </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">
+            <div className="text-[11px] text-zinc-500 mt-0.5">
               arXiv &amp; HF Daily Papers
             </div>
           </div>
-          <div className="h-10 w-10 rounded-xl bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-center text-indigo-400">
+          <div className="h-10 w-10 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center text-violet-300">
             <BookOpen className="h-5 w-5" />
           </div>
         </div>

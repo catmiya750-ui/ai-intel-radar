@@ -588,14 +588,16 @@ export default function StartupsTab({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filteredStartups.map((item) => {
+          {filteredStartups.map((item, idx) => {
             const careersHref =
               item.careersUrl ||
               `${(item.website || '').replace(/\/+$/, '')}/careers`;
             return (
               <div
                 key={item.id}
-                className="rounded-xl bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 p-4 flex flex-col justify-between gap-3.5 transition-colors"
+                className={`rounded-xl bg-zinc-900/90 hover:border-zinc-700 border border-zinc-800/80 p-4 flex flex-col justify-between gap-3.5 transition-colors ${
+                  idx >= 6 ? 'deferred-card' : ''
+                }`}
               >
                 <div className="space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
@@ -625,7 +627,7 @@ export default function StartupsTab({
                     {item.summary}
                   </p>
 
-                  <div className="grid grid-cols-3 gap-2 rounded-lg bg-zinc-950/70 border border-zinc-800 p-2.5 text-[11px]">
+                  <div className="grid grid-cols-3 gap-2 rounded-lg bg-zinc-950/70 border border-zinc-800 p-2.5 text-[11px] tabular-nums">
                     <div>
                       <div className="text-zinc-500">Funding</div>
                       <div className="font-semibold text-zinc-200 truncate">

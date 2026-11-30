@@ -214,7 +214,7 @@ export default function ResearchPapersTab({
         </div>
       ) : (
         <div className="space-y-3.5">
-          {filteredPapers.map((paper) => {
+          {filteredPapers.map((paper, idx) => {
             const expanded = expandedIds.has(paper.id);
             const isBookmarked = bookmarkedUrls.has(paper.url);
             const authorPreview =
@@ -225,7 +225,9 @@ export default function ResearchPapersTab({
             return (
               <article
                 key={paper.id}
-                className="rounded-2xl bg-slate-900/60 hover:bg-slate-900/85 border border-slate-800/90 p-5 space-y-3 transition-all"
+                className={`rounded-xl bg-zinc-900/90 hover:border-zinc-700 border border-zinc-800/80 p-5 space-y-3 transition-colors ${
+                  idx >= 6 ? 'deferred-card' : ''
+                }`}
               >
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
