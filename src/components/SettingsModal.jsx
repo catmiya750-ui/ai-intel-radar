@@ -1553,6 +1553,67 @@ export default function SettingsModal({
               </label>
             </div>
           </section>
+
+          <hr className="border-slate-800/80" />
+
+          {/* SECTION H: Reading & Summary Preferences (Additive) */}
+          <section className="space-y-4">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-violet-400" />
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
+                Section H · Reading &amp; Summary Preferences
+              </h3>
+            </div>
+
+            <div className="rounded-xl bg-slate-900/60 border border-slate-800 p-4 space-y-3">
+              <label className="flex items-start justify-between gap-3 cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold text-slate-100">
+                    Auto-collapse long tweets (&gt;240 characters)
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    Shows a clean 3-line preview with a &ldquo;Read Full Tweet&rdquo; toggle and &ldquo;Easy Summary&rdquo; button.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.uiPreferences?.autoCollapseLongTweets !== false}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      uiPreferences: {
+                        ...settings.uiPreferences,
+                        autoCollapseLongTweets: e.target.checked,
+                      },
+                    })
+                  }
+                  className="mt-1 h-4 w-4 accent-violet-400 cursor-pointer shrink-0"
+                />
+              </label>
+
+              <div className="pt-2 border-t border-slate-800/80">
+                <label className="block text-xs font-semibold text-slate-100 mb-1.5">
+                  Easy Summary Style
+                </label>
+                <select
+                  value={settings.uiPreferences?.summaryStyle || 'simple'}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      uiPreferences: {
+                        ...settings.uiPreferences,
+                        summaryStyle: e.target.value,
+                      },
+                    })
+                  }
+                  className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-500/60"
+                >
+                  <option value="simple">Super Simple (Plain English)</option>
+                  <option value="technical">Technical TL;DR</option>
+                </select>
+              </div>
+            </div>
+          </section>
         </div>
 
         {/* Footer */}

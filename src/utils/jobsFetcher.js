@@ -6,6 +6,127 @@ const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const PORTAL_TIMEOUT_MS = 8000;
 const BATCH_SIZE = 4;
 
+const KNOWN_CITIES = [
+  { match: /\b(bengaluru|bangalore)\b/i, city: 'Bengaluru' },
+  { match: /\bchennai\b/i, city: 'Chennai' },
+  { match: /\bhyderabad\b/i, city: 'Hyderabad' },
+  { match: /\bpune\b/i, city: 'Pune' },
+  { match: /\bmumbai\b/i, city: 'Mumbai' },
+  { match: /\b(delhi|ncr|noida|gurgaon|gurugram)\b/i, city: 'Delhi NCR' },
+  { match: /\blondon\b/i, city: 'London' },
+  { match: /\b(san francisco|sf)\b/i, city: 'San Francisco' },
+  { match: /\b(new york|nyc)\b/i, city: 'New York' },
+  { match: /\bseattle\b/i, city: 'Seattle' },
+  { match: /\btokyo\b/i, city: 'Tokyo' },
+  { match: /\bseoul\b/i, city: 'Seoul' },
+];
+
+export function stripHtmlTags(html = '') {
+  if (!html) return '';
+  return html
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function parseCityAndWorkMode(location = '') {
+  const loc = location || '';
+  let workMode = 'On-site';
+  if (/\bremote\b/i.test(loc)) workMode = 'Remote';
+  else if (/\bhybrid\b/i.test(loc)) workMode = 'Hybrid';
+
+  let city = '';
+  for (const entry of KNOWN_CITIES) {
+    if (entry.match.test(loc)) {
+      city = entry.city;
+      break;
+    }
+  }
+  if (!city) {
+    city =
+      loc
+        .split(',')[0]
+        .replace(/\(.*?\)/g, '')
+        .trim() || (workMode === 'Remote' ? 'Remote' : 'Global');
+  }
+
+  return { city, workMode };
+}
+
+export function parseExperienceInfo(title = '', description = '') {
+  const combined = `${title} ${description}`;
+
+  // 1. Regex range: e.g. "0-2 years", "3–5 yrs", "2+ years of experience"
+  const rangeMatch = combined.match(
+    /\b(\d{1,2})\s*[-–to]+\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b/i
+  );
+  if (rangeMatch) {
+    const minY = Number(rangeMatch[1]);
+    const maxY = Number(rangeMatch[2]);
+    const label = `${minY}–${maxY} yrs`;
+    const bucket =
+      maxY <= 2 ? '0–2 yrs' : minY >= 5 ? '5+ yrs' : '2–5 yrs';
+    return { experienceRequired: label, experienceBucket: bucket };
+  }
+
+  const plusMatch = combined.match(
+    /\b(\d{1,2})\s*\+?\s*(?:years?|yrs?)(?:\s+of)?(?:\s+experience)?\b/i
+  );
+  if (plusMatch) {
+    const yrs = Number(plusMatch[1]);
+    const label = `${yrs}+ yrs`;
+    const bucket =
+      yrs <= 2 ? '0–2 yrs' : yrs >= 5 ? '5+ yrs' : '2–5 yrs';
+    return { experienceRequired: label, experienceBucket: bucket };
+  }
+
+  // 2. Title keyword fallback
+  if (/\b(intern|internship)\b/i.test(title)) {
+    return { experienceRequired: 'Intern', experienceBucket: 'Intern' };
+  }
+  if (/\b(junior|jr\.?|entry|associate|new grad|fresher)\b/i.test(title)) {
+    return { experienceRequired: '0–2 yrs (Entry)', experienceBucket: '0–2 yrs' };
+  }
+  if (/\b(senior|sr\.?|staff|principal|lead|architect|manager|director)\b/i.test(title)) {
+    return { experienceRequired: '5+ yrs (Senior)', experienceBucket: '5+ yrs' };
+  }
+
+  return { experienceRequired: 'Not specified', experienceBucket: 'Unspecified' };
+}
+
+function buildNormalizedJob(base, rawDescription = '') {
+  const { city, workMode } = parseExperienceLocation(base.location);
+  const fullDescription = stripHtmlTags(rawDescription);
+  const descriptionSnippet =
+    fullDescription.length > 170
+      ? `${fullDescription.slice(0, 170).trimEnd()}...`
+      : fullDescription;
+  const { experienceRequired, experienceBucket } = parseExperienceInfo(
+    base.title,
+    fullDescription
+  );
+
+  return {
+    ...base,
+    city,
+    workMode,
+    experienceRequired,
+    experienceBucket,
+    descriptionSnippet,
+    fullDescription,
+  };
+}
+
+function parseExperienceLocation(loc) {
+  return parseCityAndWorkMode(loc);
+}
+
 export function loadJobsCacheV2() {
   try {
     const raw = localStorage.getItem(JOBS_CACHE_V2_KEY);
@@ -105,29 +226,32 @@ function isIndiaLocation(location = '', indiaHubs = []) {
   return indiaHubs.some((hub) => loc.includes(hub.toLowerCase()));
 }
 
-async function fetchSinglePortalJobs(company) {
+export async function fetchSinglePortalJobs(company) {
   if (company.ats === 'greenhouse') {
     const url = `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(
       company.slugOrEndpoint
-    )}/jobs`;
+    )}/jobs?content=true`;
     const res = await fetchViaJobsProxy(url, { method: 'GET' });
     if (!res.ok) throw new Error(`Greenhouse HTTP ${res.status}`);
     const data = await res.json();
     const list = Array.isArray(data?.jobs) ? data.jobs : [];
     return list.slice(0, 60).map((j) => {
       const loc = j.location?.name || 'Remote / Unspecified';
-      return {
-        id: `${company.id}-gh-${j.id}`,
-        companyId: company.id,
-        companyName: company.name,
-        companyGroup: company.companyGroup,
-        companyPortalUrl: company.companyPortalUrl,
-        title: j.title || 'Untitled Role',
-        location: loc,
-        isIndia: isIndiaLocation(loc, company.indiaHubs),
-        applyUrl: j.absolute_url || company.companyPortalUrl,
-        updatedAt: j.updated_at || '',
-      };
+      return buildNormalizedJob(
+        {
+          id: `${company.id}-gh-${j.id}`,
+          companyId: company.id,
+          companyName: company.name,
+          companyGroup: company.companyGroup,
+          companyPortalUrl: company.companyPortalUrl,
+          title: j.title || 'Untitled Role',
+          location: loc,
+          isIndia: isIndiaLocation(loc, company.indiaHubs),
+          applyUrl: j.absolute_url || company.companyPortalUrl,
+          updatedAt: j.updated_at || '',
+        },
+        j.content || ''
+      );
     });
   }
 
@@ -141,18 +265,49 @@ async function fetchSinglePortalJobs(company) {
     const list = Array.isArray(data) ? data : [];
     return list.slice(0, 60).map((j) => {
       const loc = j.categories?.location || 'Remote / Unspecified';
-      return {
-        id: `${company.id}-lv-${j.id}`,
-        companyId: company.id,
-        companyName: company.name,
-        companyGroup: company.companyGroup,
-        companyPortalUrl: company.companyPortalUrl,
-        title: j.text || 'Untitled Role',
-        location: loc,
-        isIndia: isIndiaLocation(loc, company.indiaHubs),
-        applyUrl: j.hostedUrl || company.companyPortalUrl,
-        updatedAt: j.createdAt ? new Date(j.createdAt).toISOString() : '',
-      };
+      return buildNormalizedJob(
+        {
+          id: `${company.id}-lv-${j.id}`,
+          companyId: company.id,
+          companyName: company.name,
+          companyGroup: company.companyGroup,
+          companyPortalUrl: company.companyPortalUrl,
+          title: j.text || 'Untitled Role',
+          location: loc,
+          isIndia: isIndiaLocation(loc, company.indiaHubs),
+          applyUrl: j.hostedUrl || company.companyPortalUrl,
+          updatedAt: j.createdAt ? new Date(j.createdAt).toISOString() : '',
+        },
+        j.descriptionPlain || j.description || ''
+      );
+    });
+  }
+
+  if (company.ats === 'ashby') {
+    const url = `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(
+      company.slugOrEndpoint
+    )}`;
+    const res = await fetchViaJobsProxy(url, { method: 'GET' });
+    if (!res.ok) throw new Error(`Ashby HTTP ${res.status}`);
+    const data = await res.json();
+    const list = Array.isArray(data?.jobs) ? data.jobs : [];
+    return list.slice(0, 60).map((j) => {
+      const loc = j.location || (j.isRemote ? 'Remote' : 'Unspecified');
+      return buildNormalizedJob(
+        {
+          id: `${company.id}-ash-${j.id}`,
+          companyId: company.id,
+          companyName: company.name,
+          companyGroup: company.companyGroup,
+          companyPortalUrl: company.companyPortalUrl,
+          title: j.title || 'Untitled Role',
+          location: loc,
+          isIndia: isIndiaLocation(loc, company.indiaHubs),
+          applyUrl: j.jobUrl || company.companyPortalUrl,
+          updatedAt: j.publishedAt || '',
+        },
+        j.descriptionPlain || j.descriptionHtml || ''
+      );
     });
   }
 
@@ -165,21 +320,24 @@ async function fetchSinglePortalJobs(company) {
     const data = await res.json();
     const list = Array.isArray(data?.content) ? data.content : [];
     return list.map((j) => {
-      const loc = [j.location?.city, j.location?.country]
-        .filter(Boolean)
-        .join(', ') || 'Global';
-      return {
-        id: `${company.id}-sr-${j.id}`,
-        companyId: company.id,
-        companyName: company.name,
-        companyGroup: company.companyGroup,
-        companyPortalUrl: company.companyPortalUrl,
-        title: j.name || 'Untitled Role',
-        location: loc,
-        isIndia: isIndiaLocation(loc, company.indiaHubs),
-        applyUrl: `https://jobs.smartrecruiters.com/${company.slugOrEndpoint}/${j.id}`,
-        updatedAt: j.releasedDate || '',
-      };
+      const loc =
+        [j.location?.city, j.location?.country].filter(Boolean).join(', ') ||
+        'Global';
+      return buildNormalizedJob(
+        {
+          id: `${company.id}-sr-${j.id}`,
+          companyId: company.id,
+          companyName: company.name,
+          companyGroup: company.companyGroup,
+          companyPortalUrl: company.companyPortalUrl,
+          title: j.name || 'Untitled Role',
+          location: loc,
+          isIndia: isIndiaLocation(loc, company.indiaHubs),
+          applyUrl: `https://jobs.smartrecruiters.com/${company.slugOrEndpoint}/${j.id}`,
+          updatedAt: j.releasedDate || '',
+        },
+        j.department?.label || ''
+      );
     });
   }
 
@@ -201,7 +359,8 @@ async function fetchSinglePortalJobs(company) {
     const data = await res.json();
     const list = Array.isArray(data?.jobPostings) ? data.jobPostings : [];
     const origin = new URL(company.slugOrEndpoint).origin;
-    const siteSegment = company.slugOrEndpoint.split('/wday/cxs/')[1]?.split('/')[1] || '';
+    const siteSegment =
+      company.slugOrEndpoint.split('/wday/cxs/')[1]?.split('/')[1] || '';
 
     return list.map((j, idx) => {
       const loc = j.locationsText || 'Global';
@@ -209,18 +368,21 @@ async function fetchSinglePortalJobs(company) {
       const applyUrl = externalPath
         ? `${origin}/en-US/${siteSegment}${externalPath}`
         : company.companyPortalUrl;
-      return {
-        id: `${company.id}-wd-${idx}-${externalPath}`,
-        companyId: company.id,
-        companyName: company.name,
-        companyGroup: company.companyGroup,
-        companyPortalUrl: company.companyPortalUrl,
-        title: j.title || 'Untitled Role',
-        location: loc,
-        isIndia: isIndiaLocation(loc, company.indiaHubs),
-        applyUrl,
-        updatedAt: j.postedOn || '',
-      };
+      return buildNormalizedJob(
+        {
+          id: `${company.id}-wd-${idx}-${externalPath}`,
+          companyId: company.id,
+          companyName: company.name,
+          companyGroup: company.companyGroup,
+          companyPortalUrl: company.companyPortalUrl,
+          title: j.title || 'Untitled Role',
+          location: loc,
+          isIndia: isIndiaLocation(loc, company.indiaHubs),
+          applyUrl,
+          updatedAt: j.postedOn || '',
+        },
+        (j.bulletFields || []).join(' · ')
+      );
     });
   }
 
@@ -230,11 +392,16 @@ async function fetchSinglePortalJobs(company) {
 /**
  * Cache-First Staggered Batched Fetching (4 companies per batch, 6h per-company TTL).
  */
-export async function syncLiveJobPortals({ force = false, onProgress } = {}) {
+export async function syncLiveJobPortals({
+  force = false,
+  customJobPortals = [],
+  onProgress,
+} = {}) {
   let cache = await hydrateFromStaticFeedIfNewer(loadJobsCacheV2());
   const now = Date.now();
 
-  const livePortals = JOB_PORTALS_CONFIG.filter((c) => c.ats !== 'official');
+  const allPortals = [...JOB_PORTALS_CONFIG, ...(customJobPortals || [])];
+  const livePortals = allPortals.filter((c) => c.ats !== 'official');
   const stalePortals = livePortals.filter((c) => {
     if (force) return true;
     const entry = cache.companies?.[c.id];
@@ -269,7 +436,6 @@ export async function syncLiveJobPortals({ force = false, onProgress } = {}) {
           error: null,
         };
       } else {
-        // Stale-while-revalidate: keep previous cached jobs quietly
         nextCompanies[company.id] = {
           jobs: prevEntry?.jobs || [],
           lastFetchedAt: prevEntry?.lastFetchedAt || Date.now(),

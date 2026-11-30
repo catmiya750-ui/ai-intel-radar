@@ -36,7 +36,9 @@ import EntityDrawer from './EntityDrawer';
 import DensityToggle from './DensityToggle';
 import EmptyStateCard from './EmptyStateCard';
 import VerifiedFactBadge from './VerifiedFactBadge';
+import EasySummaryBox from './EasySummaryBox';
 import { scorePrimaryItem } from '../utils/factVerifier';
+import { generateEasySummary, loadEasySummaryCache } from '../utils/easySummarizer';
 
 const LAB_CATEGORIES = [
   'All',
@@ -79,6 +81,36 @@ export default function AiLabsTab({
   const [labBrief, setLabBrief] = useState(null);
   const [isGeneratingBrief, setIsGeneratingBrief] = useState(false);
   const [briefError, setBriefError] = useState('');
+  const [easySummaries, setEasySummaries] = useState({});
+  const [loadingSummaryIds, setLoadingSummaryIds] = useState(() => new Set());
+
+  const handleEasySummary = async (item) => {
+    const key = item.id || item.url;
+    if (easySummaries[key]) {
+      setEasySummaries((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      return;
+    }
+    const cached = loadEasySummaryCache(item);
+    if (cached) {
+      setEasySummaries((prev) => ({ ...prev, [key]: cached }));
+      return;
+    }
+    setLoadingSummaryIds((prev) => new Set(prev).add(key));
+    try {
+      const res = await generateEasySummary(item, settings);
+      setEasySummaries((prev) => ({ ...prev, [key]: res }));
+    } finally {
+      setLoadingSummaryIds((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
 
   const allLabs = useMemo(
     () => [...AI_LABS_DIRECTORY, ...(settings?.customLabs || [])],
@@ -462,21 +494,52 @@ export default function AiLabsTab({
                         {item.excerpt}
                       </p>
                     )}
+
+                    {easySummaries[item.id || item.url] && (
+                      <EasySummaryBox
+                        summary={easySummaries[item.id || item.url]}
+                        originalText={`${item.title}\n\n${item.excerpt || ''}`}
+                        hallucinationEnabled={hallucinationEnabled}
+                        onClose={() =>
+                          setEasySummaries((prev) => {
+                            const next = { ...prev };
+                            delete next[item.id || item.url];
+                            return next;
+                          })
+                        }
+                      />
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between pt-2 border-t border-zinc-800/80">
-                    <button
-                      type="button"
-                      onClick={() => onToggleBookmark(item)}
-                      className={`inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer ${
-                        isBookmarked ? 'text-amber-300' : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <Bookmark
-                        className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-amber-300' : ''}`}
-                      />
-                      {isBookmarked ? 'Saved' : 'Bookmark'}
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => onToggleBookmark(item)}
+                        className={`inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer ${
+                          isBookmarked ? 'text-amber-300' : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <Bookmark
+                          className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-amber-300' : ''}`}
+                        />
+                        {isBookmarked ? 'Saved' : 'Bookmark'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleEasySummary(item)}
+                        disabled={loadingSummaryIds.has(item.id || item.url)}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-violet-300 hover:text-violet-200 cursor-pointer"
+                      >
+                        {loadingSummaryIds.has(item.id || item.url) ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        Easy Summary
+                      </button>
+                    </div>
 
                     <a
                       href={item.url}

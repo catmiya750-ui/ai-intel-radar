@@ -50,6 +50,21 @@ export function mergeWithDefaults(candidate) {
           (s) => s && typeof s.name === 'string' && s.name.trim()
         )
       : [],
+    customJobPortals: Array.isArray(candidate.customJobPortals)
+      ? candidate.customJobPortals.filter(
+          (p) => p && typeof p.name === 'string' && p.name.trim()
+        )
+      : [],
+    uiPreferences: {
+      autoCollapseLongTweets:
+        typeof candidate.uiPreferences?.autoCollapseLongTweets === 'boolean'
+          ? candidate.uiPreferences.autoCollapseLongTweets
+          : true,
+      summaryStyle:
+        candidate.uiPreferences?.summaryStyle === 'technical'
+          ? 'technical'
+          : 'simple',
+    },
     hallucinationOptimizer: {
       enabled:
         typeof candidate.hallucinationOptimizer?.enabled === 'boolean'

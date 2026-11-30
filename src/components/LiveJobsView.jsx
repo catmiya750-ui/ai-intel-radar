@@ -8,6 +8,12 @@ import {
   Search,
   X,
   Building2,
+  Bookmark,
+  ChevronDown,
+  ChevronUp,
+  Globe,
+  Loader2,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   buildOfficialPortalSearchUrl,
@@ -20,10 +26,22 @@ import {
   flattenCachedJobs,
   loadCustomRoles,
   loadJobsCacheV2,
+  parseCityAndWorkMode,
+  parseExperienceInfo,
   saveCustomRoles,
+  saveJobsCacheV2,
   syncLiveJobPortals,
 } from '../utils/jobsFetcher';
+import { testAndFetchCustomPortal } from '../utils/portalUrlParser';
 import EmptyStateCard from './EmptyStateCard';
+
+const EXPERIENCE_PILLS = [
+  { id: 'All Exp', label: 'All Exp' },
+  { id: 'Intern', label: 'Intern' },
+  { id: '0–2 yrs', label: '0–2 yrs (Junior)' },
+  { id: '2–5 yrs', label: '2–5 yrs' },
+  { id: '5+ yrs', label: '5+ yrs (Senior)' },
+];
 
 function matchesRoleKeyword(title = '', roleFilter = 'All Roles') {
   if (!roleFilter || roleFilter === 'All Roles') return true;
@@ -57,7 +75,13 @@ function matchesRoleKeyword(title = '', roleFilter = 'All Roles') {
   return t.includes(roleFilter.toLowerCase());
 }
 
-export default function LiveJobsView({ globalSearchQuery = '' }) {
+export default function LiveJobsView({
+  globalSearchQuery = '',
+  customJobPortals = [],
+  onAddCustomPortal,
+  bookmarkedUrls = new Set(),
+  onToggleBookmark,
+}) {
   const [jobsCache, setJobsCache] = useState(() => loadJobsCacheV2());
   const [syncProgress, setSyncProgress] = useState({
     completed: 0,
@@ -69,17 +93,26 @@ export default function LiveJobsView({ globalSearchQuery = '' }) {
   const [locationScope, setLocationScope] = useState('India'); // 'All' | 'India' | 'Global'
   const [indiaCity, setIndiaCity] = useState('All India');
   const [roleFilter, setRoleFilter] = useState('All Roles');
+  const [expFilter, setExpFilter] = useState('All Exp');
   const [customRoles, setCustomRoles] = useState(() => loadCustomRoles());
   const [newRoleInput, setNewRoleInput] = useState('');
   const [showAddRole, setShowAddRole] = useState(false);
   const [jobSearch, setJobSearch] = useState('');
   const [viewMode, setViewMode] = useState('all'); // 'all' | 'grouped'
+  const [expandedJobIds, setExpandedJobIds] = useState(() => new Set());
+
+  // Paste Any Career Portal URL state
+  const [portalNameInput, setPortalNameInput] = useState('');
+  const [portalUrlInput, setPortalUrlInput] = useState('');
+  const [isAddingPortal, setIsAddingPortal] = useState(false);
+  const [portalToast, setPortalToast] = useState(null);
 
   const runSync = async (force = false) => {
     setSyncProgress((prev) => ({ ...prev, syncing: true }));
     try {
       const updated = await syncLiveJobPortals({
         force,
+        customJobPortals,
         onProgress: ({ completed, total, cache }) => {
           setJobsCache(cache);
           setSyncProgress({ completed, total, syncing: completed < total });
@@ -93,9 +126,26 @@ export default function LiveJobsView({ globalSearchQuery = '' }) {
 
   useEffect(() => {
     runSync(false);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customJobPortals.length]);
 
-  const allCachedJobs = useMemo(() => flattenCachedJobs(jobsCache), [jobsCache]);
+  const allCachedJobs = useMemo(() => {
+    return flattenCachedJobs(jobsCache).map((job) => {
+      if (job.city && job.experienceBucket) return job;
+      const { city, workMode } = parseCityAndWorkMode(job.location);
+      const { experienceRequired, experienceBucket } = parseExperienceInfo(
+        job.title,
+        job.fullDescription || ''
+      );
+      return {
+        ...job,
+        city: job.city || city,
+        workMode: job.workMode || workMode,
+        experienceRequired: job.experienceRequired || experienceRequired,
+        experienceBucket: job.experienceBucket || experienceBucket,
+      };
+    });
+  }, [jobsCache]);
 
   const effectiveSearch = (jobSearch || globalSearchQuery).trim().toLowerCase();
 
@@ -106,7 +156,7 @@ export default function LiveJobsView({ globalSearchQuery = '' }) {
       if (locationScope === 'India') {
         if (!job.isIndia) return false;
         if (indiaCity !== 'All India') {
-          const locLower = (job.location || '').toLowerCase();
+          const locLower = `${job.location || ''} ${job.city || ''}`.toLowerCase();
           if (indiaCity === 'Delhi NCR') {
             if (!/(delhi|ncr|noida|gurgaon|gurugram)/i.test(locLower)) return false;
           } else if (indiaCity === 'Remote India') {
@@ -121,13 +171,18 @@ export default function LiveJobsView({ globalSearchQuery = '' }) {
         if (job.isIndia) return false;
       }
 
+      if (expFilter !== 'All Exp' && job.experienceBucket !== expFilter) {
+        return false;
+      }
+
       if (!matchesRoleKeyword(job.title, roleFilter)) return false;
 
       if (effectiveSearch) {
         return (
           job.title?.toLowerCase().includes(effectiveSearch) ||
           job.companyName?.toLowerCase().includes(effectiveSearch) ||
-          job.location?.toLowerCase().includes(effectiveSearch)
+          job.location?.toLowerCase().includes(effectiveSearch) ||
+          job.city?.toLowerCase().includes(effectiveSearch)
         );
       }
 
@@ -138,12 +193,18 @@ export default function LiveJobsView({ globalSearchQuery = '' }) {
     companyGroup,
     locationScope,
     indiaCity,
+    expFilter,
     roleFilter,
     effectiveSearch,
   ]);
 
+  const allCompanies = useMemo(
+    () => [...JOB_PORTALS_CONFIG, ...(customJobPortals || [])],
+    [customJobPortals]
+  );
+
   const filteredCompanies = useMemo(() => {
-    return JOB_PORTALS_CONFIG.filter((c) => {
+    return allCompanies.filter((c) => {
       if (companyGroup !== 'All' && c.companyGroup !== companyGroup) return false;
       if (locationScope === 'India') {
         if (!c.indiaHubs || c.indiaHubs.length === 0) return false;
@@ -163,7 +224,7 @@ export default function LiveJobsView({ globalSearchQuery = '' }) {
       }
       return true;
     });
-  }, [companyGroup, locationScope, indiaCity, effectiveSearch]);
+  }, [allCompanies, companyGroup, locationScope, indiaCity, effectiveSearch]);
 
   const handleAddCustomRole = (e) => {
     e.preventDefault();
@@ -189,8 +250,112 @@ export default function LiveJobsView({ globalSearchQuery = '' }) {
     if (roleFilter === role) setRoleFilter('All Roles');
   };
 
+  const handleAddPortalByUrl = async (e) => {
+    e.preventDefault();
+    const trimmed = portalUrlInput.trim();
+    if (!trimmed) return;
+    try {
+      new URL(trimmed);
+    } catch {
+      setPortalToast({ ok: false, message: 'Enter a valid https:// career portal URL.' });
+      return;
+    }
+
+    setIsAddingPortal(true);
+    setPortalToast(null);
+    try {
+      const { company, jobs, message } = await testAndFetchCustomPortal(
+        trimmed,
+        portalNameInput
+      );
+      onAddCustomPortal?.(company);
+
+      const nextCache = {
+        companies: {
+          ...jobsCache.companies,
+          [company.id]: {
+            jobs,
+            lastFetchedAt: Date.now(),
+            error: null,
+          },
+        },
+        updatedAt: Date.now(),
+      };
+      saveJobsCacheV2(nextCache);
+      setJobsCache(nextCache);
+      setPortalToast({ ok: true, message });
+      setPortalNameInput('');
+      setPortalUrlInput('');
+    } catch (err) {
+      setPortalToast({ ok: false, message: err?.message || 'Failed to add portal.' });
+    } finally {
+      setIsAddingPortal(false);
+    }
+  };
+
+  const toggleJobDetails = (id) => {
+    setExpandedJobIds((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
+
   return (
     <div className="space-y-5">
+      {/* + Add Company by Career URL */}
+      <form
+        onSubmit={handleAddPortalByUrl}
+        className="rounded-xl bg-zinc-900/70 border border-zinc-800 p-3.5 space-y-2.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5">
+            <Plus className="h-3.5 w-3.5 text-emerald-400" />
+            Add Company by Career URL (Auto-Detects Greenhouse, Lever, Ashby, SmartRecruiters &amp; Workday)
+          </span>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={portalNameInput}
+            onChange={(e) => setPortalNameInput(e.target.value)}
+            placeholder="Company Name (optional)"
+            className="sm:w-48 rounded-lg bg-zinc-950 border border-zinc-800 px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600"
+          />
+          <input
+            type="url"
+            value={portalUrlInput}
+            onChange={(e) => setPortalUrlInput(e.target.value)}
+            placeholder="Paste Career Portal URL (e.g., https://boards.greenhouse.io/anthropic)"
+            className="flex-1 min-w-0 rounded-lg bg-zinc-950 border border-zinc-800 px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600"
+          />
+          <button
+            type="submit"
+            disabled={isAddingPortal}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-60 border border-emerald-500/35 px-3.5 py-1.5 text-xs font-semibold text-emerald-300 cursor-pointer shrink-0"
+          >
+            {isAddingPortal ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Plus className="h-3.5 w-3.5" />
+            )}
+            {isAddingPortal ? 'Fetching...' : 'Fetch & Add'}
+          </button>
+        </div>
+
+        {portalToast && (
+          <div
+            className={`inline-flex items-center gap-1.5 text-xs ${
+              portalToast.ok ? 'text-emerald-300' : 'text-rose-300'
+            }`}
+          >
+            {portalToast.ok && <CheckCircle2 className="h-3.5 w-3.5" />}
+            <span>{portalToast.message}</span>
+          </div>
+        )}
+      </form>
+
       {/* Status & Force Refresh Bar */}
       <div className="rounded-xl bg-zinc-900/70 border border-zinc-800 p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -223,7 +388,6 @@ export default function LiveJobsView({ globalSearchQuery = '' }) {
 
       {/* Sticky India-First Filter Bar */}
       <div className="sticky top-16 z-10 backdrop-blur-md bg-zinc-950/90 border border-zinc-800 rounded-xl p-3 space-y-2.5">
-        {/* Search + View Switcher */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
@@ -322,6 +486,25 @@ export default function LiveJobsView({ globalSearchQuery = '' }) {
           )}
         </div>
 
+        {/* Experience Level Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-zinc-800/70">
+          <span className="text-[11px] text-zinc-500 mr-1">Experience:</span>
+          {EXPERIENCE_PILLS.map((exp) => (
+            <button
+              key={exp.id}
+              type="button"
+              onClick={() => setExpFilter(exp.id)}
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-medium border transition-colors cursor-pointer ${
+                expFilter === exp.id
+                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                  : 'bg-zinc-900/50 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {exp.label}
+            </button>
+          ))}
+        </div>
+
         {/* Role Filters + Add Custom Role */}
         <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-zinc-800/70">
           {['All Roles', ...DEFAULT_ROLE_FILTERS].map((role) => (
@@ -407,57 +590,134 @@ export default function LiveJobsView({ globalSearchQuery = '' }) {
           />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {filteredJobs.slice(0, 80).map((job) => (
-              <article
-                key={job.id}
-                className="rounded-xl bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 p-4 flex flex-col justify-between gap-3 transition-colors"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-xs font-semibold text-zinc-100">
-                      {job.companyName}
-                    </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">
-                      {job.companyGroup}
-                    </span>
-                  </div>
-                  <h3 className="text-sm font-medium text-zinc-100 leading-snug">
-                    {job.title}
-                  </h3>
-                  <div className="flex items-center gap-1.5 text-xs text-zinc-400">
-                    <MapPin className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
-                    <span className="truncate">{job.location}</span>
-                  </div>
-                </div>
+            {filteredJobs.slice(0, 80).map((job) => {
+              const isExpanded = expandedJobIds.has(job.id);
+              const isBookmarked = bookmarkedUrls.has(job.applyUrl);
+              const bookmarkPayload = {
+                id: job.id,
+                title: `${job.companyName} — ${job.title}`,
+                url: job.applyUrl,
+                source: job.companyName,
+                publishedAt: job.updatedAt,
+                timestamp: Date.parse(job.updatedAt) || Date.now(),
+              };
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
-                  <a
-                    href={job.companyPortalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200"
-                  >
-                    Official Portal <ExternalLink className="h-3 w-3" />
-                  </a>
-                  <a
-                    href={job.applyUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-3 py-1 text-xs font-semibold text-emerald-300"
-                  >
-                    Apply Now &rarr;
-                  </a>
-                </div>
-              </article>
-            ))}
+              return (
+                <article
+                  key={job.id}
+                  className="rounded-xl bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 p-4 flex flex-col justify-between gap-3 transition-colors"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-semibold text-zinc-200">
+                        {job.companyName}
+                      </span>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">
+                        {job.companyGroup}
+                      </span>
+                    </div>
+
+                    <h3 className="text-sm font-semibold text-zinc-100 leading-snug">
+                      {job.title}
+                    </h3>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-950 border border-zinc-800 text-zinc-300">
+                        {job.workMode === 'Remote' ? (
+                          <Globe className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <MapPin className="h-3 w-3 text-zinc-400" />
+                        )}
+                        {job.city} · {job.workMode}
+                      </span>
+
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-amber-300">
+                        <Briefcase className="h-3 w-3" />
+                        {job.experienceRequired}
+                      </span>
+                    </div>
+
+                    {job.descriptionSnippet && !isExpanded && (
+                      <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
+                        {job.descriptionSnippet}
+                      </p>
+                    )}
+
+                    {isExpanded && (
+                      <div className="rounded-lg bg-zinc-950/80 border border-zinc-800 p-3 space-y-2 text-xs text-zinc-300">
+                        <div className="text-[11px] text-zinc-400 flex flex-wrap gap-3">
+                          <span>Location: {job.location}</span>
+                          <span>Exp: {job.experienceRequired}</span>
+                          {job.updatedAt && (
+                            <span>
+                              Updated: {new Date(job.updatedAt).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
+                        <p className="leading-relaxed max-h-48 overflow-y-auto">
+                          {job.fullDescription || 'Full description available on official apply link.'}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleJobDetails(job.id)}
+                        className="inline-flex items-center gap-1 text-xs text-zinc-300 hover:text-white cursor-pointer"
+                      >
+                        {isExpanded ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                        Details
+                      </button>
+
+                      {onToggleBookmark && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleBookmark(bookmarkPayload)}
+                          className={`inline-flex items-center gap-1 text-xs cursor-pointer ${
+                            isBookmarked
+                              ? 'text-amber-300'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          <Bookmark
+                            className={`h-3.5 w-3.5 ${
+                              isBookmarked ? 'fill-amber-300' : ''
+                            }`}
+                          />
+                          {isBookmarked ? 'Saved' : 'Save'}
+                        </button>
+                      )}
+                    </div>
+
+                    <a
+                      href={job.applyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-3 py-1 text-xs font-semibold text-emerald-300"
+                    >
+                      Apply Official &rarr;
+                    </a>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredCompanies.map((company) => {
             const companyEntry = jobsCache.companies?.[company.id];
-            const companyJobs = (companyEntry?.jobs || []).filter((j) =>
-              matchesRoleKeyword(j.title, roleFilter)
+            const companyJobs = (companyEntry?.jobs || []).filter(
+              (j) =>
+                matchesRoleKeyword(j.title, roleFilter) &&
+                (expFilter === 'All Exp' || j.experienceBucket === expFilter)
             );
             const activeRoleKeyword =
               roleFilter === 'All Roles' ? effectiveSearch : roleFilter;

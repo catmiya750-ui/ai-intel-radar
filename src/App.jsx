@@ -317,6 +317,7 @@ export default function App() {
           isLoading={isRefreshing}
           density={uiPreferences.density}
           onChangeDensity={setDensity}
+          settings={settings}
           hallucinationEnabled={settings?.hallucinationOptimizer?.enabled !== false}
           searchQuery={searchQuery}
           bookmarkedUrls={bookmarkedUrls}
@@ -337,6 +338,7 @@ export default function App() {
           onForceRefreshX={() => runXRefresh(true)}
           density={uiPreferences.density}
           onChangeDensity={setDensity}
+          settings={settings}
           hallucinationEnabled={settings?.hallucinationOptimizer?.enabled !== false}
           searchQuery={searchQuery}
           bookmarkedUrls={bookmarkedUrls}
@@ -388,6 +390,21 @@ export default function App() {
                 return prev;
               }
               return { ...prev, customStartups: [...existing, clean] };
+            });
+          }}
+          onAddCustomPortal={(portalObj) => {
+            setSettings((prev) => {
+              const existing = prev.customJobPortals || [];
+              if (
+                existing.some(
+                  (p) =>
+                    p.companyPortalUrl?.toLowerCase() ===
+                    portalObj.companyPortalUrl?.toLowerCase()
+                )
+              ) {
+                return prev;
+              }
+              return { ...prev, customJobPortals: [...existing, portalObj] };
             });
           }}
           onOpenSettings={() => setSettingsOpen(true)}

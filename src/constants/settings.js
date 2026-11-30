@@ -136,6 +136,11 @@ export const DEFAULT_SETTINGS = {
   xListUrl: '',
   customLabs: [],
   customStartups: [],
+  customJobPortals: [],
+  uiPreferences: {
+    autoCollapseLongTweets: true,
+    summaryStyle: 'simple',
+  },
   hallucinationOptimizer: {
     enabled: true,
     strictMode: false,

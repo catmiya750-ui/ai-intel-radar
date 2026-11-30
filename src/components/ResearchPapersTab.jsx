@@ -9,12 +9,15 @@ import {
   ChevronUp,
   Loader2,
   Users,
+  Sparkles,
 } from 'lucide-react';
 import { formatPublishedDate } from '../utils/dataFetcher';
 import { scorePrimaryItem } from '../utils/factVerifier';
+import { generateEasySummary, loadEasySummaryCache } from '../utils/easySummarizer';
 import DensityToggle from './DensityToggle';
 import EmptyStateCard from './EmptyStateCard';
 import VerifiedFactBadge from './VerifiedFactBadge';
+import EasySummaryBox from './EasySummaryBox';
 
 export default function ResearchPapersTab({
   papers,
@@ -22,6 +25,7 @@ export default function ResearchPapersTab({
   density,
   onChangeDensity,
   searchQuery,
+  settings,
   hallucinationEnabled = true,
   bookmarkedUrls,
   onToggleBookmark,
@@ -29,6 +33,36 @@ export default function ResearchPapersTab({
   const [sourceFilter, setSourceFilter] = useState('All');
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [expandedIds, setExpandedIds] = useState(() => new Set());
+  const [easySummaries, setEasySummaries] = useState({});
+  const [loadingSummaryIds, setLoadingSummaryIds] = useState(() => new Set());
+
+  const handleEasySummary = async (paper) => {
+    const key = paper.id || paper.url;
+    if (easySummaries[key]) {
+      setEasySummaries((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      return;
+    }
+    const cached = loadEasySummaryCache(paper);
+    if (cached) {
+      setEasySummaries((prev) => ({ ...prev, [key]: cached }));
+      return;
+    }
+    setLoadingSummaryIds((prev) => new Set(prev).add(key));
+    try {
+      const res = await generateEasySummary(paper, settings);
+      setEasySummaries((prev) => ({ ...prev, [key]: res }));
+    } finally {
+      setLoadingSummaryIds((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
 
   const toggleAbstract = (id) => {
     setExpandedIds((prev) => {
@@ -254,8 +288,23 @@ export default function ResearchPapersTab({
                   </div>
                 )}
 
+                {easySummaries[paper.id || paper.url] && (
+                  <EasySummaryBox
+                    summary={easySummaries[paper.id || paper.url]}
+                    originalText={paper.abstract || paper.title}
+                    hallucinationEnabled={hallucinationEnabled}
+                    onClose={() =>
+                      setEasySummaries((prev) => {
+                        const next = { ...prev };
+                        delete next[paper.id || paper.url];
+                        return next;
+                      })
+                    }
+                  />
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/70">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
                       onClick={() => toggleAbstract(paper.id)}
@@ -272,6 +321,20 @@ export default function ResearchPapersTab({
                           Show Abstract
                         </>
                       )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleEasySummary(paper)}
+                      disabled={loadingSummaryIds.has(paper.id || paper.url)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 px-2.5 py-1.5 text-xs font-medium text-violet-300 transition-colors cursor-pointer"
+                    >
+                      {loadingSummaryIds.has(paper.id || paper.url) ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      Easy Summary
                     </button>
 
                     <button

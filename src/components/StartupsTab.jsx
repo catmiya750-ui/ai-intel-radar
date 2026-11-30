@@ -97,6 +97,7 @@ export default function StartupsTab({
   bookmarkedUrls,
   onToggleBookmark,
   onSaveCustomStartup,
+  onAddCustomPortal,
   onOpenSettings,
 }) {
   const [subView, setSubView] = useState('directory'); // 'directory' | 'jobs'
@@ -328,7 +329,13 @@ export default function StartupsTab({
       </div>
 
       {subView === 'jobs' ? (
-        <LiveJobsView globalSearchQuery={searchQuery} />
+        <LiveJobsView
+          globalSearchQuery={searchQuery}
+          customJobPortals={settings?.customJobPortals || []}
+          onAddCustomPortal={onAddCustomPortal}
+          bookmarkedUrls={bookmarkedUrls}
+          onToggleBookmark={onToggleBookmark}
+        />
       ) : (
         <>
       {/* Header */}

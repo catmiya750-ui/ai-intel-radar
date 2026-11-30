@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   LayoutGrid,
   List,
+  Sparkles,
 } from 'lucide-react';
 import { formatPublishedDate } from '../utils/dataFetcher';
 import {
@@ -26,9 +27,11 @@ import {
 } from '../utils/xProviderManager';
 import { filterAiTweets } from '../utils/aiTweetFilter';
 import { X_HANDLE_CATEGORIES } from '../constants/settings';
+import { generateEasySummary, loadEasySummaryCache } from '../utils/easySummarizer';
 import DensityToggle from './DensityToggle';
 import EmptyStateCard from './EmptyStateCard';
 import VerifiedFactBadge from './VerifiedFactBadge';
+import EasySummaryBox from './EasySummaryBox';
 import { scorePrimaryItem } from '../utils/factVerifier';
 
 function ProgressBar({ label, used, limit, colorClass = 'bg-cyan-400' }) {
@@ -61,6 +64,7 @@ export default function FoundersSocialsTab({
   onForceRefreshX,
   density,
   onChangeDensity,
+  settings,
   hallucinationEnabled = true,
   searchQuery,
   bookmarkedUrls,
@@ -72,6 +76,48 @@ export default function FoundersSocialsTab({
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [xViewMode, setXViewMode] = useState('grouped'); // 'grouped' | 'latest'
   const [confirmForceWarning, setConfirmForceWarning] = useState(false);
+  const [expandedTweetIds, setExpandedTweetIds] = useState(() => new Set());
+  const [easySummaries, setEasySummaries] = useState({});
+  const [loadingSummaryIds, setLoadingSummaryIds] = useState(() => new Set());
+
+  const autoCollapseLongTweets =
+    settings?.uiPreferences?.autoCollapseLongTweets !== false;
+
+  const toggleTweetExpand = (id) => {
+    setExpandedTweetIds((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
+
+  const handleEasySummary = async (item) => {
+    const key = item.id || item.url;
+    if (easySummaries[key]) {
+      setEasySummaries((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      return;
+    }
+    const cached = loadEasySummaryCache(item);
+    if (cached) {
+      setEasySummaries((prev) => ({ ...prev, [key]: cached }));
+      return;
+    }
+    setLoadingSummaryIds((prev) => new Set(prev).add(key));
+    try {
+      const res = await generateEasySummary(item, settings);
+      setEasySummaries((prev) => ({ ...prev, [key]: res }));
+    } finally {
+      setLoadingSummaryIds((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
   const [countdownText, setCountdownText] = useState(() =>
     getNextRefreshCountdown(xRuntime?.lastFetchedAt).text
   );
@@ -586,9 +632,59 @@ export default function FoundersSocialsTab({
                               )}
                             </div>
 
-                            <p className="text-xs text-slate-300 leading-relaxed">
+                            <p
+                              className={`text-xs text-slate-300 leading-relaxed ${
+                                autoCollapseLongTweets &&
+                                tweet.text.length > 240 &&
+                                !expandedTweetIds.has(tweet.id)
+                                  ? 'line-clamp-3'
+                                  : ''
+                              }`}
+                            >
                               {tweet.text}
                             </p>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {autoCollapseLongTweets && tweet.text.length > 240 && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleTweetExpand(tweet.id)}
+                                  className="text-[11px] font-medium text-sky-400 hover:text-sky-300 cursor-pointer"
+                                >
+                                  {expandedTweetIds.has(tweet.id)
+                                    ? 'Collapse Tweet'
+                                    : 'Read Full Tweet'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleEasySummary(tweet)}
+                                disabled={loadingSummaryIds.has(tweet.id)}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-violet-300 hover:text-violet-200 cursor-pointer"
+                              >
+                                {loadingSummaryIds.has(tweet.id) ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Sparkles className="h-3 w-3" />
+                                )}
+                                Easy Summary
+                              </button>
+                            </div>
+
+                            {easySummaries[tweet.id] && (
+                              <EasySummaryBox
+                                summary={easySummaries[tweet.id]}
+                                originalText={tweet.text}
+                                hallucinationEnabled={hallucinationEnabled}
+                                onClose={() =>
+                                  setEasySummaries((prev) => {
+                                    const next = { ...prev };
+                                    delete next[tweet.id];
+                                    return next;
+                                  })
+                                }
+                              />
+                            )}
 
                             <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-slate-500">
                               <div className="flex items-center gap-2.5">
