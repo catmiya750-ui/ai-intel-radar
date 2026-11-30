@@ -352,11 +352,40 @@ export function recordWeeklySnapshot(openRolesByBucket, layoffArticleCount) {
   return trimmed;
 }
 
+function safeString(val) {
+  if (typeof val === 'string') return val;
+  if (val && typeof val === 'object') {
+    if (typeof val.summary === 'string') return val.summary;
+    if (Array.isArray(val)) return val.map(safeString).join(' ');
+    return JSON.stringify(val);
+  }
+  return val == null ? '' : String(val);
+}
+
 export function loadCachedHiringRadar() {
   try {
     const raw = localStorage.getItem(HIRING_RADAR_CACHE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      companyBoards: Array.isArray(parsed.companyBoards) ? parsed.companyBoards : [],
+      leaderboard: Array.isArray(parsed.leaderboard) ? parsed.leaderboard : [],
+      totalOpenRoles: Number(parsed.totalOpenRoles) || 0,
+      hnHiring: parsed.hnHiring && typeof parsed.hnHiring === 'object'
+        ? {
+            threadTitle: safeString(parsed.hnHiring.threadTitle),
+            threadUrl: safeString(parsed.hnHiring.threadUrl),
+            skills: Array.isArray(parsed.hnHiring.skills) ? parsed.hnHiring.skills : [],
+            totalComments: Number(parsed.hnHiring.totalComments) || 0,
+          }
+        : { threadTitle: '', threadUrl: '', skills: [], totalComments: 0 },
+      layoffArticles: Array.isArray(parsed.layoffArticles) ? parsed.layoffArticles : [],
+      snapshots: Array.isArray(parsed.snapshots) && parsed.snapshots.length > 0
+        ? parsed.snapshots
+        : loadWeeklySnapshots(),
+      lastUpdated: parsed.lastUpdated || null,
+    };
   } catch {
     return null;
   }
@@ -374,7 +403,14 @@ export function loadCachedMonthlyReport() {
   try {
     const raw = localStorage.getItem(MONTHLY_REPORT_CACHE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      ...parsed,
+      rolesMostAtRisk: safeString(parsed.rolesMostAtRisk),
+      rolesHiringMost: safeString(parsed.rolesHiringMost),
+      careerSignal: safeString(parsed.careerSignal),
+    };
   } catch {
     return null;
   }

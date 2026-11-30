@@ -28,6 +28,16 @@ import {
 } from 'lucide-react';
 import { formatPublishedDate } from '../utils/dataFetcher';
 
+function safeText(val) {
+  if (typeof val === 'string') return val;
+  if (val && typeof val === 'object') {
+    if (typeof val.summary === 'string') return val.summary;
+    if (Array.isArray(val)) return val.map(safeText).join(' ');
+    return JSON.stringify(val);
+  }
+  return val == null ? '' : String(val);
+}
+
 export default function LayoffsHiringTab({
   hiringData,
   isLoading,
@@ -51,33 +61,42 @@ export default function LayoffsHiringTab({
   };
 
   const sortedLeaderboard = useMemo(() => {
-    const rows = [...(hiringData?.leaderboard || [])];
+    const rows = Array.isArray(hiringData?.leaderboard)
+      ? [...hiringData.leaderboard]
+      : [];
     rows.sort((a, b) => {
-      const valA = a[sortKey];
-      const valB = b[sortKey];
-      if (typeof valA === 'string') {
+      const valA = a?.[sortKey] ?? '';
+      const valB = b?.[sortKey] ?? '';
+      if (typeof valA === 'string' && typeof valB === 'string') {
         return sortDir === 'asc'
           ? valA.localeCompare(valB)
           : valB.localeCompare(valA);
       }
-      return sortDir === 'asc' ? valA - valB : valB - valA;
+      return sortDir === 'asc'
+        ? Number(valA) - Number(valB)
+        : Number(valB) - Number(valA);
     });
     return rows;
   }, [hiringData?.leaderboard, sortKey, sortDir]);
 
   const filteredLayoffs = useMemo(() => {
-    const items = hiringData?.layoffArticles || [];
-    const q = searchQuery.trim().toLowerCase();
+    const items = Array.isArray(hiringData?.layoffArticles)
+      ? hiringData.layoffArticles
+      : [];
+    const q = (searchQuery || '').trim().toLowerCase();
     if (!q) return items;
     return items.filter(
       (item) =>
-        item.title?.toLowerCase().includes(q) ||
-        item.source?.toLowerCase().includes(q) ||
-        item.matchedKeyword?.toLowerCase().includes(q)
+        item?.title?.toLowerCase().includes(q) ||
+        item?.source?.toLowerCase().includes(q) ||
+        item?.matchedKeyword?.toLowerCase().includes(q)
     );
   }, [hiringData?.layoffArticles, searchQuery]);
 
-  const hasSampleSnapshots = (hiringData?.snapshots || []).some((s) => s.isSample);
+  const safeSnapshots = Array.isArray(hiringData?.snapshots)
+    ? hiringData.snapshots
+    : [];
+  const hasSampleSnapshots = safeSnapshots.some((s) => s?.isSample);
 
   return (
     <div className="space-y-6">
@@ -146,7 +165,7 @@ export default function LayoffsHiringTab({
               <h2 className="text-sm font-semibold">Roles Most at Risk</h2>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              {monthlyReport.rolesMostAtRisk}
+              {safeText(monthlyReport.rolesMostAtRisk)}
             </p>
           </section>
 
@@ -156,7 +175,7 @@ export default function LayoffsHiringTab({
               <h2 className="text-sm font-semibold">Roles Hiring Most</h2>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              {monthlyReport.rolesHiringMost}
+              {safeText(monthlyReport.rolesHiringMost)}
             </p>
           </section>
 
@@ -166,7 +185,7 @@ export default function LayoffsHiringTab({
               <h2 className="text-sm font-semibold">Career Signal</h2>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              {monthlyReport.careerSignal}
+              {safeText(monthlyReport.careerSignal)}
             </p>
           </section>
         </div>
@@ -192,7 +211,7 @@ export default function LayoffsHiringTab({
 
         <div className="h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={hiringData?.snapshots || []}>
+            <LineChart data={safeSnapshots}>
               <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
               <XAxis dataKey="label" stroke="#64748b" fontSize={11} />
               <YAxis yAxisId="left" stroke="#22d3ee" fontSize={11} />
@@ -250,6 +269,10 @@ export default function LayoffsHiringTab({
             <div className="h-60 flex items-center justify-center gap-2 text-xs text-slate-400">
               <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
               Loading job boards...
+            </div>
+          ) : sortedLeaderboard.length === 0 ? (
+            <div className="h-60 flex items-center justify-center text-xs text-slate-500">
+              No leaderboard data yet. Click Refresh Data in the top bar.
             </div>
           ) : (
             <div className="h-64 w-full">

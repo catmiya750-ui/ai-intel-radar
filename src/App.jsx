@@ -10,6 +10,7 @@ import ResearchPapersTab from './components/ResearchPapersTab';
 import FoundersSocialsTab from './components/FoundersSocialsTab';
 import LayoffsHiringTab from './components/LayoffsHiringTab';
 import StartupsTab from './components/StartupsTab';
+import ErrorBoundary from './components/ErrorBoundary';
 import { loadSettings, saveSettings } from './utils/settingsStorage';
 import {
   fetchAllIntelData,
@@ -449,7 +450,19 @@ export default function App() {
         />
 
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
-          {renderActiveView()}
+          <ErrorBoundary
+            key={activeTab}
+            onReset={() => {
+              if (activeTab === 'layoffs-hiring') {
+                localStorage.removeItem('ai_tech_intel_hiring_cache_v1');
+                localStorage.removeItem('ai_tech_intel_monthly_report_v1');
+                setMonthlyReport(null);
+                refreshAllData(settings.rssFeeds, settings.companySlugs);
+              }
+            }}
+          >
+            {renderActiveView()}
+          </ErrorBoundary>
         </main>
       </div>
 
