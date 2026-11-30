@@ -56,6 +56,7 @@ import DensityToggle from './DensityToggle';
 import EmptyStateCard from './EmptyStateCard';
 import VerifiedFactBadge from './VerifiedFactBadge';
 import { scorePrimaryItem } from '../utils/factVerifier';
+import LiveJobsView from './LiveJobsView';
 
 function statusBadgeClass(status) {
   if (status === 'Profitable') {
@@ -98,6 +99,7 @@ export default function StartupsTab({
   onSaveCustomStartup,
   onOpenSettings,
 }) {
+  const [subView, setSubView] = useState('directory'); // 'directory' | 'jobs'
   const [regionFilter, setRegionFilter] = useState('All');
   const [londonOnly, setLondonOnly] = useState(false);
   const [stageFilter, setStageFilter] = useState('All Stages');
@@ -295,6 +297,40 @@ export default function StartupsTab({
 
   return (
     <div className="space-y-6">
+      {/* Top Sub-View Switcher: Startups Directory vs Live MNC & Startup Jobs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-xl bg-zinc-900 border border-zinc-800 p-1">
+          <button
+            type="button"
+            onClick={() => setSubView('directory')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              subView === 'directory'
+                ? 'bg-zinc-800 text-zinc-100'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Rocket className="h-3.5 w-3.5" />
+            Startups Directory
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView('jobs')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              subView === 'jobs'
+                ? 'bg-zinc-800 text-emerald-300'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Briefcase className="h-3.5 w-3.5" />
+            Live MNC &amp; Startup Jobs
+          </button>
+        </div>
+      </div>
+
+      {subView === 'jobs' ? (
+        <LiveJobsView globalSearchQuery={searchQuery} />
+      ) : (
+        <>
       {/* Header */}
       <div className="rounded-xl bg-zinc-900/70 border border-zinc-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3.5">
@@ -1142,6 +1178,8 @@ export default function StartupsTab({
           </div>
         )}
       </EntityDrawer>
+        </>
+      )}
     </div>
   );
 }
