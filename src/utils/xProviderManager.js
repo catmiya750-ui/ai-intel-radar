@@ -249,7 +249,7 @@ export function getNextRefreshCountdown(lastFetchedAt) {
 
 function shouldTriggerFailover(status, errorText = '') {
   if (!status || status >= 500) return true;
-  if ([402, 403, 429].includes(status)) return true;
+  if ([400, 402, 403, 422, 429].includes(status)) return true;
   return /(limit|quota|exhausted|insufficient credits)/i.test(errorText);
 }
 
@@ -312,14 +312,20 @@ function normalizeTweetRecord(raw, fallbackHandle, cycleId) {
 }
 
 async function callBrightDataProvider(config, batchHandles, newestSinceIso, cycleId) {
+  let targetEndpoint = (config.endpoint || '').trim();
+  if (
+    targetEndpoint.includes('api.brightdata.com/datasets/v3/') &&
+    !targetEndpoint.includes('discover_by=')
+  ) {
+    const sep = targetEndpoint.includes('?') ? '&' : '?';
+    targetEndpoint = `${targetEndpoint}${sep}type=discover_new&discover_by=profile_url&limit_per_input=3`;
+  }
+
   const payload = batchHandles.map((h) => ({
     url: `https://x.com/${h.replace(/^@/, '')}`,
-    query:
-      '-filter:replies -filter:nativeretweets lang:en (AI OR LLM OR model OR agent OR GPT OR Claude OR Gemini OR DeepMind OR OpenAI OR Anthropic OR arXiv OR benchmark)',
-    ...(newestSinceIso ? { since: newestSinceIso } : {}),
   }));
 
-  const res = await proxyOrDirectFetch(config.endpoint, {
+  const res = await proxyOrDirectFetch(targetEndpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

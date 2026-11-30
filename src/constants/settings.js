@@ -145,7 +145,7 @@ export const DEFAULT_SETTINGS = {
     brightdata: {
       apiKey: '',
       endpoint:
-        'https://api.brightdata.com/datasets/v3/scrape?dataset_id=gd_lwxkxvnf1cynvib9co&format=json',
+        'https://api.brightdata.com/datasets/v3/scrape?dataset_id=gd_lwxkxvnf1cynvib9co&format=json&type=discover_new&discover_by=profile_url&limit_per_input=3',
       monthlyLimit: 500,
     },
     weir: {
