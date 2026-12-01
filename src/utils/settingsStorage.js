@@ -129,6 +129,33 @@ export function mergeWithDefaults(candidate) {
           )
         : structuredClone(DEFAULT_SETTINGS.xProviders.accounts),
     },
+    discovery: {
+      sources: {
+        ...structuredClone(DEFAULT_SETTINGS.discovery.sources),
+        ...(candidate.discovery?.sources &&
+        typeof candidate.discovery.sources === 'object'
+          ? candidate.discovery.sources
+          : {}),
+      },
+      customRssFeeds: Array.isArray(candidate.discovery?.customRssFeeds)
+        ? candidate.discovery.customRssFeeds.filter(
+            (f) => f && typeof f.url === 'string' && f.url.trim()
+          )
+        : [],
+      taxonomy:
+        candidate.discovery?.taxonomy &&
+        typeof candidate.discovery.taxonomy === 'object'
+          ? candidate.discovery.taxonomy
+          : structuredClone(DEFAULT_SETTINGS.discovery.taxonomy),
+      rankingWeights:
+        candidate.discovery?.rankingWeights &&
+        typeof candidate.discovery.rankingWeights === 'object'
+          ? {
+              ...DEFAULT_SETTINGS.discovery.rankingWeights,
+              ...candidate.discovery.rankingWeights,
+            }
+          : structuredClone(DEFAULT_SETTINGS.discovery.rankingWeights),
+    },
   };
 }
 

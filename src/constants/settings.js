@@ -1,3 +1,8 @@
+import {
+  DEFAULT_RANKING_WEIGHTS,
+  DEFAULT_TAXONOMY,
+} from '../services/articleRanker';
+
 export const SETTINGS_STORAGE_KEY = 'ai_tech_intel_radar_settings_v1';
 
 export const RSS_CATEGORIES = [
@@ -216,6 +221,20 @@ export const DEFAULT_SETTINGS = {
       { name: 'Elvis Saravia', handle: '@omarsar0', category: 'Paper Curators & Strategy', role: 'Founder, DAIR.AI; weekly AI papers & agent guides' },
       { name: 'Gary Marcus', handle: '@GaryMarcus', category: 'Paper Curators & Strategy', role: 'NYU Professor Emeritus; AI skeptic & timeline checks' },
     ],
+  },
+  discovery: {
+    sources: {
+      hacker_news: { enabled: true, intervalMinutes: 10 },
+      hn_algolia: { enabled: true, intervalMinutes: 15 },
+      google_news: { enabled: true, intervalMinutes: 15 },
+      gdelt: { enabled: true, intervalMinutes: 15 },
+      dev_to: { enabled: true, intervalMinutes: 30 },
+      official_rss: { enabled: true, intervalMinutes: 30 },
+      arxiv: { enabled: true, intervalMinutes: 60 },
+    },
+    customRssFeeds: [],
+    taxonomy: DEFAULT_TAXONOMY,
+    rankingWeights: DEFAULT_RANKING_WEIGHTS,
   },
 };
 

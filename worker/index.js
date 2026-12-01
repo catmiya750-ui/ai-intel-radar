@@ -10,6 +10,59 @@ const JOBS_ALLOWED_HOSTS = [
   'api.ashbyhq.com',
 ];
 
+const ARTICLES_ALLOWED_DOMAINS = [
+  'hacker-news.firebaseio.com',
+  'hn.algolia.com',
+  'news.google.com',
+  'api.gdeltproject.org',
+  'dev.to',
+  'export.arxiv.org',
+  'openai.com',
+  'blog.google',
+  'deepmind.google',
+  'microsoft.com',
+  'aws.amazon.com',
+  'blogs.nvidia.com',
+  'huggingface.co',
+  'github.blog',
+  'techcrunch.com',
+  'technologyreview.com',
+  'cnbc.com',
+];
+
+function isPrivateOrBlockedHost(hostname) {
+  const host = (hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+  // Block raw IPv4 private / loopback / link-local / unspecified ranges and all raw IP literals
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+    const parts = host.split('.').map(Number);
+    if (parts.some((n) => Number.isNaN(n) || n > 255)) return true;
+    const [a, b] = parts;
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    ) {
+      return true;
+    }
+    return true; // Reject all raw IPv4 literals for RSS/API allowlist safety
+  }
+  // Block raw IPv6 literals
+  if (host.includes(':')) return true;
+  return false;
+}
+
 function isAllowedJobsUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
@@ -22,10 +75,34 @@ function isAllowedJobsUrl(rawUrl) {
   }
 }
 
+export function isAllowedArticlesUrl(rawUrl, allowCustomRss = false, method = 'GET') {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (isPrivateOrBlockedHost(host)) return false;
+
+    const inStaticAllowlist = ARTICLES_ALLOWED_DOMAINS.some(
+      (domain) => host === domain || host.endsWith(`.${domain}`)
+    );
+    if (inStaticAllowlist) return true;
+
+    if (allowCustomRss && String(method || 'GET').toUpperCase() === 'GET') {
+      return host.includes('.');
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Allow-Headers':
+    'Content-Type, Authorization, If-None-Match, If-Modified-Since',
+  'Access-Control-Expose-Headers': 'ETag, Last-Modified',
 };
 
 async function handleProxyRequest(request, validator) {
@@ -91,6 +168,111 @@ async function handleProxyRequest(request, validator) {
   }
 }
 
+async function handleArticlesProxyRequest(request) {
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+  if (request.method !== 'POST') {
+    return new Response(JSON.stringify({ error: 'Method not allowed' }), {
+      status: 405,
+      headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+    });
+  }
+
+  try {
+    const {
+      targetUrl,
+      method = 'GET',
+      headers = {},
+      allowCustomRss = false,
+    } = await request.json();
+
+    const effectiveMethod = String(method || 'GET').toUpperCase();
+    if (
+      typeof targetUrl !== 'string' ||
+      !isAllowedArticlesUrl(targetUrl, Boolean(allowCustomRss), effectiveMethod)
+    ) {
+      return new Response(
+        JSON.stringify({
+          error: 'Forbidden: targetUrl is blocked or not in articles allowlist',
+        }),
+        {
+          status: 403,
+          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        }
+      );
+    }
+
+    const forwardHeaders = new Headers();
+    const safeHeaders = headers && typeof headers === 'object' ? headers : {};
+    for (const [key, val] of Object.entries(safeHeaders)) {
+      if (typeof val !== 'string') continue;
+      const lower = key.toLowerCase();
+      if (
+        ['accept', 'user-agent', 'if-none-match', 'if-modified-since'].includes(
+          lower
+        )
+      ) {
+        forwardHeaders.set(key, val);
+      }
+    }
+    if (!forwardHeaders.has('User-Agent')) {
+      forwardHeaders.set(
+        'User-Agent',
+        'AI-Tech-Intel-Radar/1.0 (+https://ai-intel-radar.catmiya750.workers.dev)'
+      );
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+    let upstreamRes;
+    try {
+      upstreamRes = await fetch(targetUrl, {
+        method: effectiveMethod === 'HEAD' ? 'HEAD' : 'GET',
+        headers: forwardHeaders,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    const responseHeaders = new Headers(CORS_HEADERS);
+    const contentType =
+      upstreamRes.headers.get('content-type') || 'application/octet-stream';
+    responseHeaders.set('Content-Type', contentType);
+
+    const etag = upstreamRes.headers.get('etag');
+    if (etag) responseHeaders.set('ETag', etag);
+
+    const lastModified = upstreamRes.headers.get('last-modified');
+    if (lastModified) responseHeaders.set('Last-Modified', lastModified);
+
+    if (upstreamRes.status === 304) {
+      return new Response(null, { status: 304, headers: responseHeaders });
+    }
+
+    const responseText = await upstreamRes.text();
+    return new Response(responseText, {
+      status: upstreamRes.status,
+      headers: responseHeaders,
+    });
+  } catch (err) {
+    const isTimeout = err?.name === 'AbortError';
+    return new Response(
+      JSON.stringify({
+        error: isTimeout
+          ? 'Upstream article source timed out after 8s'
+          : err?.message || 'Articles proxy request failed',
+      }),
+      {
+        status: isTimeout ? 504 : 502,
+        headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+      }
+    );
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -103,6 +285,10 @@ export default {
 
     if (url.pathname === '/api/jobs-proxy') {
       return handleProxyRequest(request, isAllowedJobsUrl);
+    }
+
+    if (url.pathname === '/api/articles-proxy') {
+      return handleArticlesProxyRequest(request);
     }
 
     return env.ASSETS.fetch(request);

@@ -38,6 +38,7 @@ import {
   testProviderConnection,
 } from '../utils/settingsStorage';
 import { testXProviderConnection } from '../utils/xProviderManager';
+import DiscoverySettingsPanel from './DiscoverySettingsPanel';
 
 export default function SettingsModal({
   isOpen,
@@ -46,6 +47,9 @@ export default function SettingsModal({
   onUpdateSettings,
   xRuntime,
   onResetXUsage,
+  discoveryCheckpoints,
+  isSyncingDiscovery,
+  onSyncDiscovery,
 }) {
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -1614,6 +1618,14 @@ export default function SettingsModal({
               </div>
             </div>
           </section>
+
+          <DiscoverySettingsPanel
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+            checkpoints={discoveryCheckpoints}
+            isSyncing={isSyncingDiscovery}
+            onSyncSources={onSyncDiscovery}
+          />
         </div>
 
         {/* Footer */}

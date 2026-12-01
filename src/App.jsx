@@ -10,7 +10,10 @@ import ResearchPapersTab from './components/ResearchPapersTab';
 import FoundersSocialsTab from './components/FoundersSocialsTab';
 import LayoffsHiringTab from './components/LayoffsHiringTab';
 import StartupsTab from './components/StartupsTab';
+import DiscoveryTab from './components/DiscoveryTab';
 import ErrorBoundary from './components/ErrorBoundary';
+import { getAllArticles, getAllSyncCheckpoints } from './services/articlesDB';
+import { runDiscoverySync } from './services/articleSyncManager';
 import { loadSettings, saveSettings } from './utils/settingsStorage';
 import {
   fetchAllIntelData,
@@ -123,6 +126,11 @@ export default function App() {
   const [xRuntime, setXRuntime] = useState(() => loadXRuntime());
   const [isRefreshingX, setIsRefreshingX] = useState(false);
 
+  const [discoveryArticles, setDiscoveryArticles] = useState([]);
+  const [discoveryCheckpoints, setDiscoveryCheckpoints] = useState({});
+  const [isSyncingDiscovery, setIsSyncingDiscovery] = useState(false);
+  const [isLoadingDiscovery, setIsLoadingDiscovery] = useState(true);
+
   useEffect(() => {
     saveSettings(settings);
   }, [settings]);
@@ -150,6 +158,59 @@ export default function App() {
     window.addEventListener('keydown', handleGlobalKey);
     return () => window.removeEventListener('keydown', handleGlobalKey);
   }, []);
+
+  const triggerDiscoverySync = useCallback(
+    async (forceAllOrIds = false) => {
+      setIsSyncingDiscovery(true);
+      try {
+        const isIds = Array.isArray(forceAllOrIds);
+        const res = await runDiscoverySync({
+          discoverySettings: settings.discovery,
+          forceAll: forceAllOrIds === true,
+          sourceIds: isIds ? forceAllOrIds : null,
+          onProgress: (sourceId, cp) => {
+            setDiscoveryCheckpoints((prev) => ({ ...prev, [sourceId]: cp }));
+          },
+        });
+        if (!res?.skipped && Array.isArray(res?.articles)) {
+          setDiscoveryArticles(res.articles);
+          if (res.checkpoints) setDiscoveryCheckpoints(res.checkpoints);
+        }
+      } finally {
+        setIsSyncingDiscovery(false);
+      }
+    },
+    [settings.discovery]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [cachedArticles, cachedCheckpoints] = await Promise.all([
+          getAllArticles(),
+          getAllSyncCheckpoints(),
+        ]);
+        if (!cancelled) {
+          setDiscoveryArticles(cachedArticles);
+          setDiscoveryCheckpoints(cachedCheckpoints);
+          setIsLoadingDiscovery(false);
+        }
+        await triggerDiscoverySync(false);
+      } catch {
+        if (!cancelled) setIsLoadingDiscovery(false);
+      }
+    })();
+
+    const timer = setInterval(() => {
+      triggerDiscoverySync(false);
+    }, 5 * 60 * 1000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [triggerDiscoverySync]);
 
   const refreshAllData = useCallback(
     async (feedsOverride, slugsOverride) => {
@@ -288,6 +349,25 @@ export default function App() {
           onGenerateRadar={handleGenerateFreshRadar}
           onOpenSettings={() => setSettingsOpen(true)}
           searchQuery={searchQuery}
+        />
+      );
+    }
+
+    if (activeTab === 'discovery') {
+      return (
+        <DiscoveryTab
+          articles={discoveryArticles}
+          checkpoints={discoveryCheckpoints}
+          isSyncing={isSyncingDiscovery}
+          isInitialLoading={isLoadingDiscovery}
+          onSyncNow={(force) => triggerDiscoverySync(force)}
+          settings={settings}
+          density={uiPreferences.density}
+          onChangeDensity={setDensity}
+          searchQuery={searchQuery}
+          bookmarkedUrls={bookmarkedUrls}
+          onToggleBookmark={handleToggleBookmark}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       );
     }
@@ -473,6 +553,9 @@ export default function App() {
         onUpdateSettings={setSettings}
         xRuntime={xRuntime}
         onResetXUsage={handleResetXUsage}
+        discoveryCheckpoints={discoveryCheckpoints}
+        isSyncingDiscovery={isSyncingDiscovery}
+        onSyncDiscovery={(arg) => triggerDiscoverySync(arg === null ? true : arg)}
       />
 
       <CommandPalette

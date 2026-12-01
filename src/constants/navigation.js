@@ -1,5 +1,6 @@
 import {
   Radar,
+  Compass,
   Cpu,
   BookOpen,
   Users,
@@ -15,6 +16,13 @@ export const NAV_TABS = [
     shortLabel: 'Home',
     icon: Radar,
     description: 'Executive briefing, signal velocity, and top career intel.',
+  },
+  {
+    id: 'discovery',
+    label: 'Discovery',
+    shortLabel: 'Discovery',
+    icon: Compass,
+    description: 'Real-time free tech & business articles with story clustering.',
   },
   {
     id: 'ai-labs',
