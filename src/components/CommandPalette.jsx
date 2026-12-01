@@ -11,6 +11,7 @@ import {
 import { NAV_TABS } from '../constants/navigation';
 import { AI_LABS_DIRECTORY } from '../constants/aiLabsDirectory';
 import { STARTUPS_DIRECTORY } from '../constants/startupsDirectory';
+import { PRODUCT_NAME } from '../constants/branding';
 
 export default function CommandPalette({
   isOpen,
@@ -213,7 +214,7 @@ export default function CommandPalette({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to tab, AI lab, startup, or X leader..."
+            placeholder={`Search ${PRODUCT_NAME} articles, labs, jobs, or commands...`}
             className="flex-1 bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
           <kbd className="hidden sm:inline-block rounded bg-zinc-800 border border-zinc-700 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">

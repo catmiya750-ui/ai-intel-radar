@@ -45,6 +45,8 @@ import {
   testProviderConnection,
 } from '../utils/settingsStorage';
 import { testXProviderConnection } from '../utils/xProviderManager';
+import { PRODUCT_NAME } from '../constants/branding';
+import BrandLogo from './BrandLogo';
 import DiscoverySettingsPanel from './DiscoverySettingsPanel';
 
 export default function SettingsModal({
@@ -436,9 +438,12 @@ export default function SettingsModal({
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 shrink-0">
           <div>
-            <h2 className="text-lg font-semibold text-slate-100">
-              Radar Settings
-            </h2>
+            <div className="flex items-center gap-2.5">
+              <BrandLogo size={24} />
+              <h2 className="text-lg font-semibold text-slate-100">
+                {PRODUCT_NAME} Settings
+              </h2>
+            </div>
             <p className="text-xs text-slate-400 mt-0.5">
               All changes are automatically saved to your browser&apos;s localStorage.
             </p>

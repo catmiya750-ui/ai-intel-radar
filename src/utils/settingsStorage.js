@@ -1,5 +1,6 @@
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '../constants/settings';
 import { DEFAULT_THEME_ID, VALID_THEME_IDS } from '../constants/themes';
+import { PRODUCT_NAME } from '../constants/branding';
 
 export function loadSettings() {
   try {
@@ -171,7 +172,7 @@ export function exportSettingsJson(settings) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `ai-tech-intel-radar-settings-${new Date().toISOString().slice(0, 10)}.json`;
+  link.download = `${PRODUCT_NAME.toLowerCase()}-settings-backup.json`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

@@ -1,6 +1,8 @@
-import { Radar, Settings, X, Sparkles } from 'lucide-react';
+import { Settings, X, Sparkles } from 'lucide-react';
 import { NAV_TABS } from '../constants/navigation';
 import { AI_PROVIDERS } from '../constants/settings';
+import { PRODUCT_NAME, PRODUCT_SUBTITLE } from '../constants/branding';
+import BrandLogo from './BrandLogo';
 
 export default function Sidebar({
   activeTab,
@@ -25,15 +27,13 @@ export default function Sidebar({
       {/* Brand Header (Calm, no blinking dots) */}
       <div className="flex items-center justify-between px-5 h-16 border-b border-zinc-800 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-100">
-            <Radar className="h-4 w-4" />
-          </div>
+          <BrandLogo size={32} />
           <div className="min-w-0">
-            <div className="text-sm font-semibold tracking-tight text-zinc-100 truncate">
-              AI &amp; Tech Intel
+            <div className="text-sm font-semibold tracking-tight text-[var(--text-primary)] truncate">
+              {PRODUCT_NAME}
             </div>
-            <div className="text-[11px] font-medium text-zinc-400">
-              RADAR · WORKSPACE
+            <div className="text-[10px] uppercase tracking-widest text-[var(--text-muted)] truncate">
+              {PRODUCT_SUBTITLE}
             </div>
           </div>
         </div>

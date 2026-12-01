@@ -32,6 +32,7 @@ import {
   slugifySectionHeading,
 } from '../services/articleMarkdownFormatter';
 import { formatPublishedDate } from '../utils/dataFetcher';
+import { PRODUCT_NAME } from '../constants/branding';
 import EasySummaryBox from './EasySummaryBox';
 import VerifiedFactBadge from './VerifiedFactBadge';
 
@@ -618,7 +619,7 @@ export default function ArticleReaderView({
       .join('\n');
 
     const body = activeMarkdown || excerptFallback;
-    return `${frontmatter}# ${displayTitle}\n\n${body}\n`;
+    return `${frontmatter}# ${displayTitle}\n\n${body}\n\n---\n*Curated via ${PRODUCT_NAME}*\n`;
   })();
 
   const handleScroll = () => {
