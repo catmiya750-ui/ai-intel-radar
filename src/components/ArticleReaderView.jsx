@@ -567,6 +567,16 @@ export default function ArticleReaderView({
     []
   );
 
+  const activeMarkdown =
+    viewMode === 'original'
+      ? extracted?.markdown || ''
+      : formattedData?.markdown || extracted?.markdown || '';
+
+  const tocHeadings = useMemo(
+    () => extractH2Headings(activeMarkdown),
+    [activeMarkdown]
+  );
+
   if (!article) return null;
 
   const hallucinationEnabled = settings?.hallucinationOptimizer?.enabled !== false;
@@ -592,16 +602,6 @@ export default function ArticleReaderView({
     article.text ||
     article.abstract ||
     '';
-
-  const activeMarkdown =
-    viewMode === 'original'
-      ? extracted?.markdown || ''
-      : formattedData?.markdown || extracted?.markdown || '';
-
-  const tocHeadings = useMemo(
-    () => extractH2Headings(activeMarkdown),
-    [activeMarkdown]
-  );
 
   const exportableMarkdown = (() => {
     const frontmatter = [
