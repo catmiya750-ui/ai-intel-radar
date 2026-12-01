@@ -1,3 +1,5 @@
+import { extractArticleFromHtml } from './articleExtractor.js';
+
 const X_ALLOWED_PREFIXES = [
   'https://api.brightdata.com/',
   'https://api.weirapp.io/',
@@ -70,6 +72,19 @@ function isAllowedJobsUrl(rawUrl) {
     if (JOBS_ALLOWED_HOSTS.includes(parsed.hostname)) return true;
     if (parsed.hostname.endsWith('.myworkdayjobs.com')) return true;
     return false;
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedReaderUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (isPrivateOrBlockedHost(host)) return false;
+    return host.includes('.');
   } catch {
     return false;
   }
@@ -273,6 +288,89 @@ async function handleArticlesProxyRequest(request) {
   }
 }
 
+async function handleArticleReaderRequest(request) {
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+  if (request.method !== 'POST') {
+    return new Response(JSON.stringify({ ok: false, reason: 'Method not allowed' }), {
+      status: 405,
+      headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+    });
+  }
+
+  try {
+    const { url: targetUrl } = await request.json();
+    if (typeof targetUrl !== 'string' || !isAllowedReaderUrl(targetUrl)) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          reason: 'Forbidden: URL must be a public https:// address',
+        }),
+        {
+          status: 403,
+          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        }
+      );
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    let upstreamRes;
+    try {
+      upstreamRes = await fetch(targetUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept:
+            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!upstreamRes.ok) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          reason: `Publisher returned HTTP ${upstreamRes.status}`,
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        }
+      );
+    }
+
+    const html = await upstreamRes.text();
+    const extracted = extractArticleFromHtml(html, upstreamRes.url || targetUrl);
+
+    return new Response(JSON.stringify(extracted), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+    });
+  } catch (err) {
+    return new Response(
+      JSON.stringify({
+        ok: false,
+        reason:
+          err?.name === 'AbortError'
+            ? 'Article fetch timed out after 8s'
+            : err?.message || 'Failed to extract article',
+      }),
+      {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+      }
+    );
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -289,6 +387,10 @@ export default {
 
     if (url.pathname === '/api/articles-proxy') {
       return handleArticlesProxyRequest(request);
+    }
+
+    if (url.pathname === '/api/article-reader') {
+      return handleArticleReaderRequest(request);
     }
 
     return env.ASSETS.fetch(request);

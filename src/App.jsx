@@ -11,6 +11,7 @@ import FoundersSocialsTab from './components/FoundersSocialsTab';
 import LayoffsHiringTab from './components/LayoffsHiringTab';
 import StartupsTab from './components/StartupsTab';
 import DiscoveryTab from './components/DiscoveryTab';
+import ArticleReaderView from './components/ArticleReaderView';
 import ErrorBoundary from './components/ErrorBoundary';
 import { getAllArticles, getAllSyncCheckpoints } from './services/articlesDB';
 import { runDiscoverySync } from './services/articleSyncManager';
@@ -130,6 +131,7 @@ export default function App() {
   const [discoveryCheckpoints, setDiscoveryCheckpoints] = useState({});
   const [isSyncingDiscovery, setIsSyncingDiscovery] = useState(false);
   const [isLoadingDiscovery, setIsLoadingDiscovery] = useState(true);
+  const [activeReaderArticle, setActiveReaderArticle] = useState(null);
 
   useEffect(() => {
     saveSettings(settings);
@@ -342,12 +344,14 @@ export default function App() {
       return (
         <DailyRadarTab
           intelData={intelData}
+          discoveryArticles={discoveryArticles}
           settings={settings}
           report={radarReport}
           isGenerating={isGeneratingRadar}
           analysisError={analysisError}
           onGenerateRadar={handleGenerateFreshRadar}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenArticle={(article) => setActiveReaderArticle(article)}
           searchQuery={searchQuery}
         />
       );
@@ -367,6 +371,7 @@ export default function App() {
           searchQuery={searchQuery}
           bookmarkedUrls={bookmarkedUrls}
           onToggleBookmark={handleToggleBookmark}
+          onOpenArticle={(article) => setActiveReaderArticle(article)}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       );
@@ -578,6 +583,16 @@ export default function App() {
           setActiveTab('founders-socials');
           setSearchQuery(leader.handle);
         }}
+      />
+
+      <ArticleReaderView
+        article={activeReaderArticle}
+        onClose={() => setActiveReaderArticle(null)}
+        settings={settings}
+        isBookmarked={Boolean(
+          activeReaderArticle?.url && bookmarkedUrls.has(activeReaderArticle.url)
+        )}
+        onToggleBookmark={handleToggleBookmark}
       />
     </div>
   );

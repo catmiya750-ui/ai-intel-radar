@@ -87,6 +87,7 @@ export default function DiscoveryTab({
   searchQuery = '',
   bookmarkedUrls = new Set(),
   onToggleBookmark,
+  onOpenArticle,
   onOpenSettings,
 }) {
   const [subTab, setSubTab] = useState('all');
@@ -693,9 +694,13 @@ export default function DiscoveryTab({
                       />
                     )}
                     <div className="min-w-0 flex-1 space-y-1">
-                      <h3 className="text-sm font-semibold text-zinc-100 leading-snug line-clamp-2">
+                      <button
+                        type="button"
+                        onClick={() => onOpenArticle?.(article)}
+                        className="text-left text-sm font-semibold text-zinc-100 hover:text-cyan-300 leading-snug line-clamp-2 cursor-pointer transition-colors"
+                      >
                         {article.title}
-                      </h3>
+                      </button>
                       {density === 'cards' && article.description && (
                         <p className="text-xs text-zinc-400 leading-relaxed line-clamp-2">
                           {article.description}

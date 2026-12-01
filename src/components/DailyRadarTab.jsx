@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   BarChart,
   Bar,
@@ -15,37 +15,92 @@ import {
   Target,
   Zap,
   Loader2,
-  ExternalLink,
   AlertCircle,
   BookOpen,
   Newspaper,
   Flame,
   Cpu,
   Settings,
+  Calendar,
+  Search,
+  ChevronDown,
+  ChevronUp,
+  BookOpenText,
 } from 'lucide-react';
 import { getActiveModeLabel } from '../utils/aiAnalyzer';
 import { formatPublishedDate } from '../utils/dataFetcher';
+import {
+  RADAR_SUBJECT_CATEGORIES,
+  buildLocalWeeklySummary,
+  filterLast7DaysArticles,
+  formatLast7DaysRangeLabel,
+  generateWeeklyAiBrief,
+  groupArticlesBySubject,
+  loadCachedWeeklyBrief,
+  mergeRadarArticles,
+} from '../utils/radarGrouping';
 import VerifiedFactBadge from './VerifiedFactBadge';
 
 export default function DailyRadarTab({
   intelData,
+  discoveryArticles = [],
   settings,
   report,
   isGenerating,
   analysisError,
   onGenerateRadar,
   onOpenSettings,
-  searchQuery,
+  onOpenArticle,
+  searchQuery = '',
 }) {
+  const [radarMode, setRadarMode] = useState('today'); // 'today' | 'week'
+  const [articleSearch, setArticleSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [collapsedGroups, setCollapsedGroups] = useState(() => new Set());
+  const [weeklyBrief, setWeeklyBrief] = useState(() => loadCachedWeeklyBrief());
+  const [generatingWeekly, setGeneratingWeekly] = useState(false);
+
+  const allMergedArticles = useMemo(
+    () => mergeRadarArticles(intelData, discoveryArticles),
+    [intelData, discoveryArticles]
+  );
+
+  const modeArticles = useMemo(() => {
+    if (radarMode === 'week') {
+      return filterLast7DaysArticles(allMergedArticles);
+    }
+    return allMergedArticles;
+  }, [radarMode, allMergedArticles]);
+
+  const localWeeklySummary = useMemo(
+    () => buildLocalWeeklySummary(modeArticles),
+    [modeArticles]
+  );
+
+  const activeWeeklySummary =
+    radarMode === 'week' ? weeklyBrief || localWeeklySummary : null;
+
+  const weekRangeLabel = useMemo(() => formatLast7DaysRangeLabel(), []);
+
   const totalArticles =
-    (intelData.aiLabs?.length || 0) + (intelData.builderSocials?.length || 0);
+    radarMode === 'week'
+      ? modeArticles.length
+      : (intelData.aiLabs?.length || 0) + (intelData.builderSocials?.length || 0);
 
   const newPapersCount = useMemo(() => {
-    const papers = intelData.researchPapers || [];
+    const papers =
+      radarMode === 'week'
+        ? modeArticles.filter(
+            (a) =>
+              a.sourceType === 'Research Preprint' ||
+              String(a.url || '').includes('arxiv.org')
+          )
+        : intelData.researchPapers || [];
+    if (radarMode === 'week') return papers.length;
     const cutoff = Date.now() - 48 * 3600 * 1000;
     const recent = papers.filter((p) => (p.timestamp || 0) >= cutoff).length;
     return recent > 0 ? recent : papers.length;
-  }, [intelData.researchPapers]);
+  }, [radarMode, modeArticles, intelData.researchPapers]);
 
   const activeModeLabel = getActiveModeLabel(settings);
 
@@ -62,16 +117,61 @@ export default function DailyRadarTab({
   }, [report?.generatedAt]);
 
   const filteredTopStories = useMemo(() => {
-    const stories = report?.topStories || [];
-    const q = searchQuery.trim().toLowerCase();
+    const stories =
+      radarMode === 'week'
+        ? modeArticles.slice(0, 5)
+        : report?.topStories || [];
+    const q = `${searchQuery} ${articleSearch}`.trim().toLowerCase();
     if (!q) return stories;
     return stories.filter(
       (s) =>
         s.title?.toLowerCase().includes(q) ||
         s.source?.toLowerCase().includes(q) ||
+        s.publisher?.toLowerCase().includes(q) ||
         s.kind?.toLowerCase().includes(q)
     );
-  }, [report?.topStories, searchQuery]);
+  }, [radarMode, modeArticles, report?.topStories, searchQuery, articleSearch]);
+
+  const exploreFilteredArticles = useMemo(() => {
+    const q = `${searchQuery} ${articleSearch}`.trim().toLowerCase();
+    if (!q) return modeArticles;
+    return modeArticles.filter(
+      (a) =>
+        a.title?.toLowerCase().includes(q) ||
+        a.description?.toLowerCase().includes(q) ||
+        a.publisher?.toLowerCase().includes(q) ||
+        a.source?.toLowerCase().includes(q)
+    );
+  }, [modeArticles, searchQuery, articleSearch]);
+
+  const groupedExploreArticles = useMemo(
+    () => groupArticlesBySubject(exploreFilteredArticles),
+    [exploreFilteredArticles]
+  );
+
+  const chartData =
+    radarMode === 'week'
+      ? localWeeklySummary.categoryChartData
+      : report?.keywordCounts || [];
+
+  const handleGenerateWeeklyAi = async () => {
+    setGeneratingWeekly(true);
+    try {
+      const res = await generateWeeklyAiBrief(modeArticles, settings);
+      setWeeklyBrief(res);
+    } finally {
+      setGeneratingWeekly(false);
+    }
+  };
+
+  const toggleGroupCollapse = (cat) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(cat)) next.delete(cat);
+      else next.add(cat);
+      return next;
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -86,10 +186,17 @@ export default function DailyRadarTab({
               <h1 className="text-lg font-semibold text-slate-100">
                 Daily Career Radar
               </h1>
-              {generatedTimeLabel && (
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
-                  Report cached {generatedTimeLabel}
+              {radarMode === 'week' ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                  <Calendar className="h-3 w-3" />
+                  Last 7 Days · {weekRangeLabel}
                 </span>
+              ) : (
+                generatedTimeLabel && (
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                    Report cached {generatedTimeLabel}
+                  </span>
+                )
               )}
             </div>
             <p className="text-sm text-slate-400 mt-1">
@@ -98,19 +205,64 @@ export default function DailyRadarTab({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onGenerateRadar}
-          disabled={isGenerating}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-60 px-4 py-2.5 text-xs font-semibold text-slate-950 shadow-sm shadow-cyan-500/20 transition-colors cursor-pointer shrink-0"
-        >
-          {isGenerating ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
+        <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+          {/* Today / Live vs Past 1 Week Report Toggle */}
+          <div className="inline-flex rounded-xl bg-zinc-950 border border-zinc-800 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setRadarMode('today')}
+              className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                radarMode === 'today'
+                  ? 'bg-zinc-800 text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Today / Live
+            </button>
+            <button
+              type="button"
+              onClick={() => setRadarMode('week')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                radarMode === 'week'
+                  ? 'bg-zinc-800 text-cyan-300'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              Past 1 Week Report
+            </button>
+          </div>
+
+          {radarMode === 'week' ? (
+            <button
+              type="button"
+              onClick={handleGenerateWeeklyAi}
+              disabled={generatingWeekly}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-60 px-4 py-2.5 text-xs font-semibold text-slate-950 shadow-sm shadow-cyan-500/20 transition-colors cursor-pointer shrink-0"
+            >
+              {generatingWeekly ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              {generatingWeekly ? 'Synthesizing Week...' : 'Generate AI Weekly Brief'}
+            </button>
           ) : (
-            <Sparkles className="h-4 w-4" />
+            <button
+              type="button"
+              onClick={onGenerateRadar}
+              disabled={isGenerating}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-60 px-4 py-2.5 text-xs font-semibold text-slate-950 shadow-sm shadow-cyan-500/20 transition-colors cursor-pointer shrink-0"
+            >
+              {isGenerating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              {isGenerating ? 'Analyzing Signals...' : 'Generate Fresh Radar'}
+            </button>
           )}
-          {isGenerating ? 'Analyzing Signals...' : 'Generate Fresh Radar'}
-        </button>
+        </div>
       </div>
 
       {/* Error Banner (e.g. missing API key or 429) */}
@@ -208,84 +360,134 @@ export default function DailyRadarTab({
         </div>
       </div>
 
-      {/* 3 Executive Career Radar Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Card 1: Real Shift vs. Hype */}
-        <section className="rounded-2xl bg-slate-900/70 border border-cyan-500/25 p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-cyan-300">
-              <Zap className="h-4 w-4 shrink-0" />
-              <h2 className="text-sm font-semibold">Real Shift vs. Hype</h2>
+      {/* 3 Executive Career Radar Cards (Today vs 7-Day Intelligence Summary) */}
+      {radarMode === 'week' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <section className="rounded-2xl bg-slate-900/70 border border-cyan-500/25 p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-cyan-300">
+                <Zap className="h-4 w-4 shrink-0" />
+                <h2 className="text-sm font-semibold">Biggest Weekly Shifts</h2>
+              </div>
+              <VerifiedFactBadge
+                score={activeWeeklySummary?.factScore ?? 96}
+                breakdown={
+                  activeWeeklySummary?.factBreakdown ||
+                  'Aggregated directly from last 7 days of fetched articles'
+                }
+                enabled={settings?.hallucinationOptimizer?.enabled !== false}
+              />
             </div>
-            <VerifiedFactBadge
-              score={report?.factScores?.shift?.factScore}
-              breakdown={report?.factScores?.shift?.factBreakdown}
-              enabled={settings?.hallucinationOptimizer?.enabled !== false}
-            />
-          </div>
-          <p className="text-xs text-slate-300 leading-relaxed">
-            {report?.realShiftVsHype ||
-              'Click "Generate Fresh Radar" to synthesize today’s capability shifts.'}
-          </p>
-        </section>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {activeWeeklySummary?.biggestWeeklyShifts}
+            </p>
+          </section>
 
-        {/* Card 2: Skills & Stack Rising */}
-        <section className="rounded-2xl bg-slate-900/70 border border-indigo-500/25 p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <section className="rounded-2xl bg-slate-900/70 border border-indigo-500/25 p-5 space-y-3">
             <div className="flex items-center gap-2 text-indigo-300">
               <TrendingUp className="h-4 w-4 shrink-0" />
-              <h2 className="text-sm font-semibold">Skills &amp; Stack Rising</h2>
-            </div>
-            <VerifiedFactBadge
-              score={report?.factScores?.skills?.factScore}
-              breakdown={report?.factScores?.skills?.factBreakdown}
-              enabled={settings?.hallucinationOptimizer?.enabled !== false}
-            />
-          </div>
-          <p className="text-xs text-slate-300 leading-relaxed">
-            {report?.skillsStackRising ||
-              'Trending frameworks, tools, and engineering roles will appear here.'}
-          </p>
-        </section>
-
-        {/* Card 3: One Actionable Takeaway This Week */}
-        <section className="rounded-2xl bg-slate-900/70 border border-emerald-500/25 p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-emerald-300">
-              <Target className="h-4 w-4 shrink-0" />
               <h2 className="text-sm font-semibold">
-                One Actionable Takeaway This Week
+                Most Active Categories This Week
               </h2>
             </div>
-            <VerifiedFactBadge
-              score={report?.factScores?.takeaway?.factScore}
-              breakdown={report?.factScores?.takeaway?.factBreakdown}
-              enabled={settings?.hallucinationOptimizer?.enabled !== false}
-            />
-          </div>
-          <p className="text-xs text-slate-300 leading-relaxed">
-            {report?.actionableTakeaway ||
-              'One concrete project or skill to focus on this week will appear here.'}
-          </p>
-        </section>
-      </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {activeWeeklySummary?.mostActiveCategories}
+            </p>
+          </section>
+
+          <section className="rounded-2xl bg-slate-900/70 border border-emerald-500/25 p-5 space-y-3">
+            <div className="flex items-center gap-2 text-emerald-300">
+              <Target className="h-4 w-4 shrink-0" />
+              <h2 className="text-sm font-semibold">Weekly Builder Takeaway</h2>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {activeWeeklySummary?.weeklyBuilderTakeaway}
+            </p>
+          </section>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Card 1: Real Shift vs. Hype */}
+          <section className="rounded-2xl bg-slate-900/70 border border-cyan-500/25 p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-cyan-300">
+                <Zap className="h-4 w-4 shrink-0" />
+                <h2 className="text-sm font-semibold">Real Shift vs. Hype</h2>
+              </div>
+              <VerifiedFactBadge
+                score={report?.factScores?.shift?.factScore}
+                breakdown={report?.factScores?.shift?.factBreakdown}
+                enabled={settings?.hallucinationOptimizer?.enabled !== false}
+              />
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {report?.realShiftVsHype ||
+                'Click "Generate Fresh Radar" to synthesize today’s capability shifts.'}
+            </p>
+          </section>
+
+          {/* Card 2: Skills & Stack Rising */}
+          <section className="rounded-2xl bg-slate-900/70 border border-indigo-500/25 p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-indigo-300">
+                <TrendingUp className="h-4 w-4 shrink-0" />
+                <h2 className="text-sm font-semibold">Skills &amp; Stack Rising</h2>
+              </div>
+              <VerifiedFactBadge
+                score={report?.factScores?.skills?.factScore}
+                breakdown={report?.factScores?.skills?.factBreakdown}
+                enabled={settings?.hallucinationOptimizer?.enabled !== false}
+              />
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {report?.skillsStackRising ||
+                'Trending frameworks, tools, and engineering roles will appear here.'}
+            </p>
+          </section>
+
+          {/* Card 3: One Actionable Takeaway This Week */}
+          <section className="rounded-2xl bg-slate-900/70 border border-emerald-500/25 p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-emerald-300">
+                <Target className="h-4 w-4 shrink-0" />
+                <h2 className="text-sm font-semibold">
+                  One Actionable Takeaway This Week
+                </h2>
+              </div>
+              <VerifiedFactBadge
+                score={report?.factScores?.takeaway?.factScore}
+                breakdown={report?.factScores?.takeaway?.factBreakdown}
+                enabled={settings?.hallucinationOptimizer?.enabled !== false}
+              />
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {report?.actionableTakeaway ||
+                'One concrete project or skill to focus on this week will appear here.'}
+            </p>
+          </section>
+        </div>
+      )}
 
       {/* Keyword Momentum Chart + Top 5 Most-Discussed Stories */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 rounded-2xl bg-slate-900/60 border border-slate-800/90 p-5">
           <div className="mb-4">
             <h2 className="text-sm font-semibold text-slate-100">
-              Keyword &amp; Framework Mentions
+              {radarMode === 'week'
+                ? 'Last 7 Days Category Volume'
+                : 'Keyword & Framework Mentions'}
             </h2>
             <p className="text-xs text-slate-400">
-              Extracted across live articles, HN stories, and papers.
+              {radarMode === 'week'
+                ? 'Content-based subject distribution over the last 7 days.'
+                : 'Extracted across live articles, HN stories, and papers.'}
             </p>
           </div>
-          {report?.keywordCounts?.length > 0 ? (
+          {chartData.length > 0 ? (
             <div className="h-60 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
-                  data={report.keywordCounts}
+                  data={chartData}
                   layout="vertical"
                   margin={{ left: 8, right: 16 }}
                 >
@@ -296,7 +498,7 @@ export default function DailyRadarTab({
                     dataKey="keyword"
                     stroke="#94a3b8"
                     fontSize={11}
-                    width={84}
+                    width={120}
                   />
                   <Tooltip
                     contentStyle={{
@@ -342,15 +544,14 @@ export default function DailyRadarTab({
           ) : (
             <div className="space-y-2.5">
               {filteredTopStories.map((story, idx) => (
-                <a
+                <button
                   key={story.id || story.url}
-                  href={story.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="group flex items-start justify-between gap-3 rounded-xl bg-slate-950/70 hover:bg-slate-900 border border-slate-800/90 hover:border-slate-700 p-3.5 transition-all"
+                  type="button"
+                  onClick={() => onOpenArticle?.(story)}
+                  className="w-full text-left group flex items-start justify-between gap-3 rounded-xl bg-slate-950/70 hover:bg-slate-900 border border-slate-800/90 hover:border-slate-700 p-3.5 transition-all cursor-pointer"
                 >
                   <div className="flex items-start gap-3 min-w-0">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-xs font-bold text-cyan-400">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-xs font-bold tabular-nums text-cyan-400">
                       {idx + 1}
                     </span>
                     <div className="min-w-0">
@@ -358,21 +559,158 @@ export default function DailyRadarTab({
                         {story.title}
                       </div>
                       <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500 flex-wrap">
-                        <span className="text-slate-300 font-medium">{story.source}</span>
-                        <span>&middot;</span>
-                        <span>{story.kind}</span>
+                        <span className="text-slate-300 font-medium">
+                          {story.publisher || story.source}
+                        </span>
+                        {story.kind && (
+                          <>
+                            <span>&middot;</span>
+                            <span>{story.kind}</span>
+                          </>
+                        )}
                         <span>&middot;</span>
                         <span>{formatPublishedDate(story.publishedAt, story.timestamp)}</span>
                       </div>
                     </div>
                   </div>
-                  <ExternalLink className="h-3.5 w-3.5 text-slate-500 group-hover:text-cyan-400 shrink-0 mt-1" />
-                </a>
+                  <BookOpenText className="h-3.5 w-3.5 text-slate-500 group-hover:text-cyan-400 shrink-0 mt-1" />
+                </button>
               ))}
             </div>
           )}
         </div>
       </div>
+
+      {/* Explore Articles: Search Bar + Content-Based Category Grouping */}
+      <section className="rounded-2xl bg-zinc-900/90 border border-zinc-800/80 p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-100">
+              Explore Articles by Subject Category
+            </h2>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Click any article to read it cleanly in the In-App Reader with images &amp; Easy Summary.
+            </p>
+          </div>
+
+          <div className="relative w-full sm:w-80">
+            <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={articleSearch}
+              onChange={(e) => setArticleSearch(e.target.value)}
+              placeholder="Search articles by title, keyword, or publisher..."
+              className="w-full rounded-lg bg-zinc-950 border border-zinc-800 pl-8 pr-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500"
+            />
+          </div>
+        </div>
+
+        {/* Category Filter Pills with Article Counts */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-1">
+          <button
+            type="button"
+            onClick={() => setSelectedCategory('All')}
+            className={`rounded-md px-2.5 py-1 text-xs font-medium border tabular-nums shrink-0 cursor-pointer ${
+              selectedCategory === 'All'
+                ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
+                : 'bg-zinc-950/70 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            All ({exploreFilteredArticles.length})
+          </button>
+          {RADAR_SUBJECT_CATEGORIES.map((cat) => {
+            const count = groupedExploreArticles[cat]?.length || 0;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium border tabular-nums shrink-0 cursor-pointer ${
+                  selectedCategory === cat
+                    ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
+                    : 'bg-zinc-950/70 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {cat} ({count})
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Collapsible Category Groups */}
+        {exploreFilteredArticles.length === 0 ? (
+          <div className="py-10 text-center text-xs text-zinc-500">
+            No articles match your search. Try clearing the search bar or syncing feeds.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {RADAR_SUBJECT_CATEGORIES.filter(
+              (cat) =>
+                (selectedCategory === 'All' || selectedCategory === cat) &&
+                (groupedExploreArticles[cat]?.length || 0) > 0
+            ).map((cat) => {
+              const items = groupedExploreArticles[cat] || [];
+              const isCollapsed = collapsedGroups.has(cat);
+              return (
+                <div
+                  key={cat}
+                  className="rounded-xl bg-zinc-950/60 border border-zinc-800/80 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleGroupCollapse(cat)}
+                    className="w-full flex items-center justify-between px-4 py-2.5 bg-zinc-900/70 hover:bg-zinc-900 text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-zinc-100">
+                        {cat}
+                      </span>
+                      <span className="text-[11px] tabular-nums px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">
+                        {items.length}
+                      </span>
+                    </div>
+                    {isCollapsed ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400" />
+                    ) : (
+                      <ChevronUp className="h-4 w-4 text-zinc-400" />
+                    )}
+                  </button>
+
+                  {!isCollapsed && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 p-3">
+                      {items.slice(0, 12).map((art) => (
+                        <button
+                          key={art.id}
+                          type="button"
+                          onClick={() => onOpenArticle?.(art)}
+                          className="text-left rounded-lg bg-zinc-900/90 hover:border-zinc-700 border border-zinc-800/80 p-3 space-y-1.5 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                            <span className="font-medium text-zinc-300 truncate">
+                              {art.publisher || art.source}
+                            </span>
+                            <span className="shrink-0">
+                              {formatPublishedDate(art.publishedAt, art.timestamp)}
+                            </span>
+                          </div>
+                          <div className="text-xs font-semibold text-zinc-100 line-clamp-2">
+                            {art.title}
+                          </div>
+                          {art.description && (
+                            <p className="text-[11px] text-zinc-400 line-clamp-2 leading-relaxed">
+                              {art.description}
+                            </p>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -2,7 +2,11 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-import { isAllowedArticlesUrl } from './worker/index.js';
+import {
+  isAllowedArticlesUrl,
+  isAllowedReaderUrl,
+} from './worker/index.js';
+import { extractArticleFromHtml } from './worker/articleExtractor.js';
 
 const ALLOWED_X_HOSTS = ['api.brightdata.com', 'api.weirapp.io'];
 const ALLOWED_JOB_HOSTS = [
@@ -161,6 +165,84 @@ function attachArticlesProxyMiddleware(server) {
   });
 }
 
+function attachArticleReaderMiddleware(server) {
+  server.middlewares.use('/api/article-reader', async (req, res) => {
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.statusCode = 405;
+      res.end(JSON.stringify({ ok: false, reason: 'Method not allowed' }));
+      return;
+    }
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const { url: targetUrl } = JSON.parse(
+        Buffer.concat(chunks).toString('utf8') || '{}'
+      );
+      if (typeof targetUrl !== 'string' || !isAllowedReaderUrl(targetUrl)) {
+        res.statusCode = 403;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            ok: false,
+            reason: 'Forbidden: URL must be a public https:// address',
+          })
+        );
+        return;
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      let upstreamRes;
+      try {
+        upstreamRes = await fetch(targetUrl, {
+          method: 'GET',
+          redirect: 'follow',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          },
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      res.setHeader('Content-Type', 'application/json');
+      res.statusCode = 200;
+      if (!upstreamRes.ok) {
+        res.end(
+          JSON.stringify({
+            ok: false,
+            reason: `Publisher returned HTTP ${upstreamRes.status}`,
+          })
+        );
+        return;
+      }
+      const html = await upstreamRes.text();
+      const extracted = extractArticleFromHtml(html, upstreamRes.url || targetUrl);
+      res.end(JSON.stringify(extracted));
+    } catch (err) {
+      res.setHeader('Content-Type', 'application/json');
+      res.statusCode = 200;
+      res.end(
+        JSON.stringify({
+          ok: false,
+          reason:
+            err?.name === 'AbortError'
+              ? 'Article fetch timed out after 8s'
+              : err?.message || 'Failed to extract article',
+        })
+      );
+    }
+  });
+}
+
 function apiProxyPlugin() {
   return {
     name: 'api-proxy',
@@ -168,6 +250,7 @@ function apiProxyPlugin() {
       attachProxyMiddleware(server, '/api/x-proxy', false);
       attachProxyMiddleware(server, '/api/jobs-proxy', true);
       attachArticlesProxyMiddleware(server);
+      attachArticleReaderMiddleware(server);
     },
   };
 }
