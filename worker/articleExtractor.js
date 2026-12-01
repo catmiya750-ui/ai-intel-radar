@@ -20,7 +20,7 @@ function decodeEntities(text = '') {
     });
 }
 
-function cleanInlineText(html = '') {
+function cleanPlainText(html = '') {
   return decodeEntities(
     String(html)
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -43,33 +43,46 @@ function pickBestFromSrcset(srcset = '') {
   return candidates[candidates.length - 1] || candidates[0] || '';
 }
 
-function resolveAbsoluteImageUrl(rawUrl, baseUrl) {
+function resolveAbsoluteUrl(rawUrl, baseUrl) {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
   if (
     !trimmed ||
-    trimmed.startsWith('data:image') ||
     trimmed.startsWith('data:') ||
-    trimmed.startsWith('javascript:')
+    trimmed.startsWith('javascript:') ||
+    trimmed.startsWith('vbscript:')
   ) {
     return null;
   }
   try {
     const resolved = new URL(trimmed, baseUrl);
-    if (resolved.protocol === 'http:') {
-      resolved.protocol = 'https:';
-    }
-    if (resolved.protocol !== 'https:') {
-      return null;
-    }
-    const lowerPath = (resolved.pathname + resolved.search).toLowerCase();
-    if (lowerPath.endsWith('.svg') || lowerPath.endsWith('.ico') || lowerPath.includes('.svg?')) {
-      return null;
-    }
-    if (JUNK_IMAGE_RE.test(resolved.toString())) {
+    if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') {
       return null;
     }
     return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+function resolveAbsoluteImageUrl(rawUrl, baseUrl) {
+  const abs = resolveAbsoluteUrl(rawUrl, baseUrl);
+  if (!abs) return null;
+  try {
+    const parsed = new URL(abs);
+    if (parsed.protocol === 'http:') parsed.protocol = 'https:';
+    const lowerPath = (parsed.pathname + parsed.search).toLowerCase();
+    if (
+      lowerPath.endsWith('.svg') ||
+      lowerPath.endsWith('.ico') ||
+      lowerPath.includes('.svg?')
+    ) {
+      return null;
+    }
+    if (JUNK_IMAGE_RE.test(parsed.toString())) {
+      return null;
+    }
+    return parsed.toString();
   } catch {
     return null;
   }
@@ -132,15 +145,105 @@ function extractPrimaryContainer(html) {
       .replace(/<!--[\s\S]*?-->/g, ' ');
 
   const articleMatch = html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i);
-  if (articleMatch && cleanInlineText(articleMatch[1]).length > 180) {
+  if (articleMatch && cleanPlainText(articleMatch[1]).length > 180) {
     return stripNoise(articleMatch[1]);
   }
   const mainMatch = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i);
-  if (mainMatch && cleanInlineText(mainMatch[1]).length > 180) {
+  if (mainMatch && cleanPlainText(mainMatch[1]).length > 180) {
     return stripNoise(mainMatch[1]);
   }
   const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
   return stripNoise(bodyMatch ? bodyMatch[1] : html);
+}
+
+function convertInlineHtmlToMarkdown(html = '', baseUrl, seenImageUrls) {
+  let out = String(html)
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '');
+
+  // Inline images
+  out = out.replace(/<img\b[^>]*>/gi, (imgTag) => {
+    const src = isValidImageTag(imgTag, baseUrl);
+    if (!src || seenImageUrls.has(src)) return '';
+    seenImageUrls.add(src);
+    const alt = getAttr(imgTag, 'alt').replace(/[\[\]]/g, '') || 'Article image';
+    return `\n\n![${alt}](${src})\n\n`;
+  });
+
+  // Inline code
+  out = out.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
+    const text = decodeEntities(inner.replace(/<[^>]+>/g, '')).trim();
+    return text ? `\`${text.replace(/`/g, "'")}\`` : '';
+  });
+
+  // Links
+  out = out.replace(
+    /<a\b([^>]*)>([\s\S]*?)<\/a>/gi,
+    (_, attrs, inner) => {
+      const href = resolveAbsoluteUrl(getAttr(`<a ${attrs}>`, 'href'), baseUrl);
+      const label = cleanPlainText(inner);
+      if (!label) return '';
+      if (!href) return label;
+      return `[${label.replace(/[\[\]]/g, '')}](${href})`;
+    }
+  );
+
+  // Strong / bold
+  out = out.replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, __, inner) => {
+    const text = cleanPlainText(inner);
+    return text ? `**${text}**` : '';
+  });
+
+  // Em / italic
+  out = out.replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, __, inner) => {
+    const text = cleanPlainText(inner);
+    return text ? `*${text}*` : '';
+  });
+
+  // Line breaks
+  out = out.replace(/<br\s*\/?>/gi, '  \n');
+
+  // Strip remaining tags & decode entities
+  out = decodeEntities(out.replace(/<[^>]+>/g, ''));
+  return out
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .trim();
+}
+
+function convertTableToMarkdown(tableHtml, baseUrl, seenImageUrls) {
+  const rowMatches = tableHtml.match(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi) || [];
+  if (rowMatches.length === 0) return '';
+
+  const rows = rowMatches
+    .map((tr) => {
+      const cellMatches =
+        tr.match(/<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi) || [];
+      return cellMatches.map((cell) =>
+        convertInlineHtmlToMarkdown(cell, baseUrl, seenImageUrls)
+          .replace(/\|/g, '\\|')
+          .replace(/\n+/g, ' ')
+          .trim()
+      );
+    })
+    .filter((r) => r.length > 0);
+
+  if (rows.length === 0) return '';
+  const colCount = Math.max(...rows.map((r) => r.length));
+  if (colCount === 0) return '';
+
+  const padRow = (r) =>
+    Array.from({ length: colCount }, (_, idx) => r[idx] || '');
+
+  const header = padRow(rows[0]);
+  const separator = Array.from({ length: colCount }, () => '---');
+  const body = rows.slice(1).map(padRow);
+
+  return [
+    `| ${header.join(' | ')} |`,
+    `| ${separator.join(' | ')} |`,
+    ...body.map((r) => `| ${r.join(' | ')} |`),
+  ].join('\n');
 }
 
 export function extractArticleFromHtml(html, baseUrl) {
@@ -162,13 +265,13 @@ export function extractArticleFromHtml(html, baseUrl) {
   const h1Match = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
   const titleTagMatch = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
   const title =
-    cleanInlineText(ogTitle) ||
-    cleanInlineText(h1Match?.[1] || '') ||
-    cleanInlineText(titleTagMatch?.[1] || '');
+    cleanPlainText(ogTitle) ||
+    cleanPlainText(h1Match?.[1] || '') ||
+    cleanPlainText(titleTagMatch?.[1] || '');
 
   const byline =
-    cleanInlineText(extractMetaContent(html, 'name', 'author')) ||
-    cleanInlineText(extractMetaContent(html, 'property', 'article:author')) ||
+    cleanPlainText(extractMetaContent(html, 'name', 'author')) ||
+    cleanPlainText(extractMetaContent(html, 'property', 'article:author')) ||
     null;
 
   const publishedAt =
@@ -183,86 +286,105 @@ export function extractArticleFromHtml(html, baseUrl) {
   const leadImage = resolveAbsoluteImageUrl(rawOgImage, baseUrl);
 
   const container = extractPrimaryContainer(html);
-  const rawBlocks = [];
+  const chunks = [];
   const seenImageUrls = new Set();
 
-  // Single-pass ordered block matcher preserving exact document reading order
   const blockRegex =
-    /<(h[23])\b[^>]*>([\s\S]*?)<\/\1>|<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>|<pre\b[^>]*>([\s\S]*?)<\/pre>|<(ul|ol)\b[^>]*>([\s\S]*?)<\/\5>|<figure\b[^>]*>([\s\S]*?)<\/figure>|<p\b[^>]*>([\s\S]*?)<\/p>|<img\b[^>]*>/gi;
+    /<(h[234])\b[^>]*>([\s\S]*?)<\/\1>|<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>|<pre\b([^>]*)>([\s\S]*?)<\/pre>|<table\b[^>]*>([\s\S]*?)<\/table>|<(ul|ol)\b[^>]*>([\s\S]*?)<\/\7>|<figure\b[^>]*>([\s\S]*?)<\/figure>|<p\b[^>]*>([\s\S]*?)<\/p>|<img\b[^>]*>/gi;
 
   let match;
+  let lastChunk = '';
+  const pushChunk = (md) => {
+    const trimmed = (md || '').trim();
+    if (!trimmed || trimmed === lastChunk) return;
+    lastChunk = trimmed;
+    chunks.push(trimmed);
+  };
+
   while ((match = blockRegex.exec(container)) !== null) {
     const full = match[0];
 
     if (match[1]) {
-      const level = match[1].toLowerCase() === 'h3' ? 3 : 2;
-      const text = cleanInlineText(match[2]);
+      const level = Number(match[1].slice(1));
+      const text = cleanPlainText(match[2]);
       if (text && text.length >= 2) {
-        rawBlocks.push({ type: 'heading', level, text });
+        pushChunk(`${'#'.repeat(level)} ${text}`);
       }
       continue;
     }
 
     if (match[3] !== undefined) {
-      const text = cleanInlineText(match[3]);
+      const text = convertInlineHtmlToMarkdown(match[3], baseUrl, seenImageUrls);
       if (text && text.length >= 10) {
-        rawBlocks.push({ type: 'quote', text });
+        pushChunk(
+          text
+            .split('\n')
+            .map((line) => `> ${line}`)
+            .join('\n')
+        );
       }
       continue;
     }
 
-    if (match[4] !== undefined) {
-      const text = decodeEntities(match[4].replace(/<[^>]+>/g, '')).trim();
+    if (match[5] !== undefined) {
+      const preAttrs = match[4] || '';
+      const codeClassMatch = match[5].match(
+        /<code\b[^>]*class\s*=\s*["'][^"']*(?:language-|lang-)([a-z0-9_+-]+)/i
+      );
+      const preClassMatch = preAttrs.match(
+        /(?:language-|lang-)([a-z0-9_+-]+)/i
+      );
+      const lang = codeClassMatch?.[1] || preClassMatch?.[1] || '';
+      const text = decodeEntities(match[5].replace(/<[^>]+>/g, '')).trim();
       if (text && text.length >= 4) {
-        rawBlocks.push({ type: 'code', text });
+        pushChunk(`\`\`\`${lang}\n${text}\n\`\`\``);
       }
       continue;
     }
 
-    if (match[5]) {
-      const ordered = match[5].toLowerCase() === 'ol';
-      const itemMatches = match[6].match(/<li\b[^>]*>([\s\S]*?)<\/li>/gi) || [];
+    if (match[6] !== undefined) {
+      const tableMd = convertTableToMarkdown(match[6], baseUrl, seenImageUrls);
+      if (tableMd) pushChunk(tableMd);
+      continue;
+    }
+
+    if (match[7]) {
+      const ordered = match[7].toLowerCase() === 'ol';
+      const itemMatches = match[8].match(/<li\b[^>]*>([\s\S]*?)<\/li>/gi) || [];
       const items = itemMatches
-        .map((li) => cleanInlineText(li))
+        .map((li) => convertInlineHtmlToMarkdown(li, baseUrl, seenImageUrls))
         .filter((t) => t.length > 0);
       if (items.length > 0) {
-        rawBlocks.push({ type: 'list', ordered, items });
+        pushChunk(
+          items
+            .map((item, idx) => (ordered ? `${idx + 1}. ${item}` : `- ${item}`))
+            .join('\n')
+        );
       }
       continue;
     }
 
-    if (match[7] !== undefined) {
-      const imgTag = match[7].match(/<img\b[^>]*>/i)?.[0];
+    if (match[9] !== undefined) {
+      const imgTag = match[9].match(/<img\b[^>]*>/i)?.[0];
       if (imgTag) {
         const src = isValidImageTag(imgTag, baseUrl);
         if (src && !seenImageUrls.has(src)) {
           seenImageUrls.add(src);
-          const alt = getAttr(imgTag, 'alt') || '';
-          const capMatch = match[7].match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
-          const caption = capMatch ? cleanInlineText(capMatch[1]) : '';
-          rawBlocks.push({ type: 'image', src, alt, caption });
+          const capMatch = match[9].match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
+          const caption = capMatch ? cleanPlainText(capMatch[1]) : '';
+          const alt =
+            caption || getAttr(imgTag, 'alt').replace(/[\[\]]/g, '') || 'Article image';
+          pushChunk(`![${alt}](${src})`);
         }
       }
       continue;
     }
 
-    if (match[8] !== undefined) {
-      const innerImg = match[8].match(/<img\b[^>]*>/i)?.[0];
-      if (innerImg) {
-        const src = isValidImageTag(innerImg, baseUrl);
-        if (src && !seenImageUrls.has(src)) {
-          seenImageUrls.add(src);
-          rawBlocks.push({
-            type: 'image',
-            src,
-            alt: getAttr(innerImg, 'alt') || '',
-            caption: '',
-          });
-        }
-      }
-      const text = cleanInlineText(match[8]);
-      if (text && text.length >= 20) {
-        rawBlocks.push({ type: 'paragraph', text });
+    if (match[10] !== undefined) {
+      const md = convertInlineHtmlToMarkdown(match[10], baseUrl, seenImageUrls);
+      const plain = md.replace(/!\[[^\]]*\]\([^)]+\)/g, '').trim();
+      if (md && (plain.length >= 20 || md.includes('!['))) {
+        pushChunk(md);
       }
       continue;
     }
@@ -271,48 +393,31 @@ export function extractArticleFromHtml(html, baseUrl) {
       const src = isValidImageTag(full, baseUrl);
       if (src && !seenImageUrls.has(src)) {
         seenImageUrls.add(src);
-        rawBlocks.push({
-          type: 'image',
-          src,
-          alt: getAttr(full, 'alt') || '',
-          caption: '',
-        });
+        const alt = getAttr(full, 'alt').replace(/[\[\]]/g, '') || 'Article image';
+        pushChunk(`![${alt}](${src})`);
       }
     }
   }
 
-  // Deduplicate consecutive identical images or paragraphs
-  const blocks = [];
-  for (const block of rawBlocks) {
-    const prev = blocks[blocks.length - 1];
-    if (prev && prev.type === block.type) {
-      if (block.type === 'image' && prev.src === block.src) continue;
-      if (block.type === 'paragraph' && prev.text === block.text) continue;
-    }
-    blocks.push(block);
-  }
+  const markdown = chunks
+    .slice(0, 140)
+    .join('\n\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 
-  const textBlocksCount = blocks.filter(
-    (b) => b.type === 'paragraph' || b.type === 'list'
-  ).length;
+  const plainWordText = markdown
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+    .replace(/[#>*`|\-\[\]()]/g, ' ');
+  const wordCount = plainWordText.split(/\s+/).filter(Boolean).length;
 
-  if (textBlocksCount === 0) {
+  if (!markdown || wordCount < 8) {
     return {
       ok: false,
       reason: 'Could not extract readable article body (likely paywalled or JS-rendered)',
     };
   }
 
-  // Compute readingTimeMinutes (word count / 220)
-  let wordCount = 0;
-  for (const b of blocks) {
-    if (b.text) wordCount += b.text.split(/\s+/).filter(Boolean).length;
-    if (b.items) {
-      for (const li of b.items) {
-        wordCount += li.split(/\s+/).filter(Boolean).length;
-      }
-    }
-  }
   const readingTimeMinutes = Math.max(1, Math.round(wordCount / 220));
 
   return {
@@ -323,7 +428,8 @@ export function extractArticleFromHtml(html, baseUrl) {
       publishedAt,
       leadImage,
       readingTimeMinutes,
-      blocks: blocks.slice(0, 140),
+      markdown,
+      sourceUrl: baseUrl,
     },
   };
 }

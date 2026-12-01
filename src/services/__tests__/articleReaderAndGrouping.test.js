@@ -52,20 +52,24 @@ describe('Article Reader Extractor & SSRF Guard', () => {
     expect(res.article.title).toBe('Scaling Agentic Workflows');
     expect(res.article.byline).toBe('Ada Lovelace');
     expect(res.article.leadImage).toBe('https://engineering.example.com/images/hero.png');
-
-    expect(res.article.blocks.map((b) => b.type)).toEqual([
-      'heading',
-      'paragraph',
-      'image',
-      'quote',
-      'list',
-    ]);
-    expect(res.article.blocks[2].src).toBe('https://engineering.example.com/assets/diagram.webp');
-    expect(res.article.blocks[2].caption).toBe('Agent execution graph');
+    expect(res.article.sourceUrl).toBe('https://engineering.example.com/posts/agents');
     expect(res.article.readingTimeMinutes).toBeGreaterThanOrEqual(1);
+
+    expect(res.article.markdown).toContain('## Architecture Overview');
+    expect(res.article.markdown).toContain(
+      'Modern AI agent pipelines require deterministic tool routing and low-latency state.'
+    );
+    expect(res.article.markdown).toContain(
+      '![Agent execution graph](https://engineering.example.com/assets/diagram.webp)'
+    );
+    expect(res.article.markdown).toContain(
+      '> Simplicity scales better than brittle prompt chains.'
+    );
+    expect(res.article.markdown).toContain('- Bounded concurrency');
+    expect(res.article.markdown).not.toContain('<script>');
   });
 
-  it('filters out junk images (.svg, logo/icon/tracking, small dimensions) and deduplicates consecutive blocks', () => {
+  it('filters out junk images (.svg, logo/icon/tracking, small dimensions) and converts tables & code', () => {
     const html = `
       <html>
         <body>
@@ -76,19 +80,29 @@ describe('Article Reader Extractor & SSRF Guard', () => {
             <img src="/assets/tiny-thumb.png" width="120" height="80" />
             <img src="/assets/real-chart.png" width="900" height="500" alt="Real Chart" />
             <img src="/assets/real-chart.png" width="900" height="500" alt="Real Chart" />
-            <p>First unique paragraph with enough length to be kept cleanly.</p>
-            <p>First unique paragraph with enough length to be kept cleanly.</p>
+            <p>First unique paragraph with <strong>bold</strong> and <a href="/docs">docs link</a>.</p>
+            <pre><code class="language-ts">const x = 1;</code></pre>
+            <table>
+              <tr><th>Model</th><th>Latency</th></tr>
+              <tr><td>Flash</td><td>120ms</td></tr>
+            </table>
           </article>
         </body>
       </html>
     `;
     const res = extractArticleFromHtml(html, 'https://example.com/article');
     expect(res.ok).toBe(true);
-    const images = res.article.blocks.filter((b) => b.type === 'image');
-    expect(images).toHaveLength(1);
-    expect(images[0].src).toBe('https://example.com/assets/real-chart.png');
-    const paras = res.article.blocks.filter((b) => b.type === 'paragraph');
-    expect(paras).toHaveLength(1);
+    expect(res.article.markdown).toContain(
+      '![Real Chart](https://example.com/assets/real-chart.png)'
+    );
+    expect(res.article.markdown).not.toContain('company-logo.png');
+    expect(res.article.markdown).not.toContain('badge.svg');
+    expect(res.article.markdown).not.toContain('tiny-thumb.png');
+    expect(res.article.markdown).toContain('**bold**');
+    expect(res.article.markdown).toContain('[docs link](https://example.com/docs)');
+    expect(res.article.markdown).toContain('```ts\nconst x = 1;\n```');
+    expect(res.article.markdown).toContain('| Model | Latency |');
+    expect(res.article.markdown).toContain('| Flash | 120ms |');
   });
 
   it('returns ok: false when Cloudflare bot wall or empty body is detected', () => {
