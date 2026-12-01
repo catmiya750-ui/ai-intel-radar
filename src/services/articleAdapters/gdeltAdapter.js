@@ -3,6 +3,12 @@ import { buildUnifiedArticle, proxyFetch } from './proxyClient';
 let lastGdeltCallMs = 0;
 const MIN_GDELT_INTERVAL_MS = 5000;
 
+const GDELT_PRIMARY_URL =
+  'https://api.gdeltproject.org/api/v2/doc/doc?query=(artificial+intelligence+OR+semiconductor+OR+startup+OR+software)+sourcelang:eng&mode=ArtList&maxrecords=25&timespan=24h&sort=DateDesc&format=json';
+
+const GDELT_FALLBACK_URL =
+  'https://api.gdeltproject.org/api/v2/doc/doc?query=technology+sourcelang:eng&mode=ArtList&maxrecords=15&timespan=6h&sort=DateDesc&format=json';
+
 function parseGdeltDate(seenDate) {
   if (typeof seenDate !== 'string') return null;
   const match = seenDate.match(
@@ -13,7 +19,17 @@ function parseGdeltDate(seenDate) {
   return `${y}-${m}-${d}T${hh}:${mm}:${ss}.000Z`;
 }
 
-export async function fetchGdeltArticles({ maxRecords = 40 } = {}) {
+function safeParseGdeltJson(text) {
+  const trimmed = (text || '').trim();
+  if (!trimmed.startsWith('{')) {
+    throw new Error(
+      `GDELT returned non-JSON response: ${trimmed.slice(0, 80) || 'empty'}`
+    );
+  }
+  return JSON.parse(trimmed);
+}
+
+export async function fetchGdeltArticles({ maxRecords = 25 } = {}) {
   const now = Date.now();
   const waitMs = MIN_GDELT_INTERVAL_MS - (now - lastGdeltCallMs);
   if (waitMs > 0) {
@@ -21,21 +37,21 @@ export async function fetchGdeltArticles({ maxRecords = 40 } = {}) {
   }
   lastGdeltCallMs = Date.now();
 
-  const query =
-    '(artificial intelligence OR generative ai OR technology OR startup OR semiconductor OR cloud computing) sourcelang:eng';
-  const params = new URLSearchParams({
-    query,
-    mode: 'ArtList',
-    maxrecords: String(maxRecords),
-    format: 'json',
-    sort: 'DateDesc',
-  });
+  let data;
+  try {
+    const primaryUrl =
+      maxRecords === 25
+        ? GDELT_PRIMARY_URL
+        : GDELT_PRIMARY_URL.replace('maxrecords=25', `maxrecords=${maxRecords}`);
+    const res = await proxyFetch(primaryUrl);
+    data = safeParseGdeltJson(res.text);
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const fallbackRes = await proxyFetch(GDELT_FALLBACK_URL);
+    data = safeParseGdeltJson(fallbackRes.text);
+  }
 
-  const res = await proxyFetch(
-    `https://api.gdeltproject.org/api/v2/doc/doc?${params.toString()}`
-  );
-  const data = JSON.parse(res.text || '{}');
-  const rows = Array.isArray(data.articles) ? data.articles : [];
+  const rows = Array.isArray(data?.articles) ? data.articles : [];
 
   const articles = [];
   for (const row of rows) {

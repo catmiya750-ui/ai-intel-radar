@@ -98,6 +98,14 @@ export function isAllowedArticlesUrl(rawUrl, allowCustomRss = false, method = 'G
     const host = parsed.hostname.toLowerCase();
     if (isPrivateOrBlockedHost(host)) return false;
 
+    if (
+      host === 'www.bing.com' &&
+      parsed.pathname === '/news/search' &&
+      parsed.searchParams.get('format') === 'rss'
+    ) {
+      return true;
+    }
+
     const inStaticAllowlist = ARTICLES_ALLOWED_DOMAINS.some(
       (domain) => host === domain || host.endsWith(`.${domain}`)
     );
@@ -218,33 +226,50 @@ async function handleArticlesProxyRequest(request) {
       );
     }
 
+    const parsedTarget = new URL(targetUrl);
+    const targetHost = parsedTarget.hostname.toLowerCase();
+    const isNewsRssHost =
+      targetHost === 'news.google.com' || targetHost === 'www.bing.com';
+
     const forwardHeaders = new Headers();
     const safeHeaders = headers && typeof headers === 'object' ? headers : {};
     for (const [key, val] of Object.entries(safeHeaders)) {
       if (typeof val !== 'string') continue;
       const lower = key.toLowerCase();
       if (
-        ['accept', 'user-agent', 'if-none-match', 'if-modified-since'].includes(
+        ['accept', 'user-agent', 'accept-language', 'if-none-match', 'if-modified-since'].includes(
           lower
         )
       ) {
         forwardHeaders.set(key, val);
       }
     }
-    if (!forwardHeaders.has('User-Agent')) {
+    if (isNewsRssHost) {
+      forwardHeaders.set(
+        'User-Agent',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+      );
+      forwardHeaders.set(
+        'Accept',
+        'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8'
+      );
+      forwardHeaders.set('Accept-Language', 'en-US,en;q=0.9');
+    } else if (!forwardHeaders.has('User-Agent')) {
       forwardHeaders.set(
         'User-Agent',
         'AI-Tech-Intel-Radar/1.0 (+https://ai-intel-radar.catmiya750.workers.dev)'
       );
     }
 
+    const timeoutMs = targetHost === 'api.gdeltproject.org' ? 18000 : 8000;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     let upstreamRes;
     try {
       upstreamRes = await fetch(targetUrl, {
         method: effectiveMethod === 'HEAD' ? 'HEAD' : 'GET',
+        redirect: 'follow',
         headers: forwardHeaders,
         signal: controller.signal,
       });
@@ -253,10 +278,6 @@ async function handleArticlesProxyRequest(request) {
     }
 
     const responseHeaders = new Headers(CORS_HEADERS);
-    const contentType =
-      upstreamRes.headers.get('content-type') || 'application/octet-stream';
-    responseHeaders.set('Content-Type', contentType);
-
     const etag = upstreamRes.headers.get('etag');
     if (etag) responseHeaders.set('ETag', etag);
 
@@ -266,6 +287,25 @@ async function handleArticlesProxyRequest(request) {
     if (upstreamRes.status === 304) {
       return new Response(null, { status: 304, headers: responseHeaders });
     }
+
+    if (!upstreamRes.ok) {
+      responseHeaders.set('Content-Type', 'application/json');
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          status: upstreamRes.status,
+          statusText: upstreamRes.statusText || 'Upstream error',
+        }),
+        {
+          status: upstreamRes.status,
+          headers: responseHeaders,
+        }
+      );
+    }
+
+    const contentType =
+      upstreamRes.headers.get('content-type') || 'application/octet-stream';
+    responseHeaders.set('Content-Type', contentType);
 
     const responseText = await upstreamRes.text();
     return new Response(responseText, {

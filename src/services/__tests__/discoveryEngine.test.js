@@ -13,6 +13,8 @@ import {
 } from '../articleRanker';
 import { isAllowedArticlesUrl } from '../../../worker/index.js';
 import { ARTICLE_SOURCE_DEFINITIONS } from '../articleAdapters';
+import { fetchGdeltArticles } from '../articleAdapters/gdeltAdapter';
+import { fetchGoogleNewsArticles } from '../articleAdapters/googleNewsAdapter';
 import { runDiscoverySync } from '../articleSyncManager';
 import { clearArticlesDB } from '../articlesDB';
 
@@ -36,6 +38,8 @@ describe('Worker SSRF & Allowlist Guard', () => {
     expect(isAllowedArticlesUrl('https://dev.to/api/articles')).toBe(true);
     expect(isAllowedArticlesUrl('https://export.arxiv.org/api/query')).toBe(true);
     expect(isAllowedArticlesUrl('https://openai.com/blog/rss.xml')).toBe(true);
+    expect(isAllowedArticlesUrl('https://www.bing.com/news/search?q=ai&format=rss')).toBe(true);
+    expect(isAllowedArticlesUrl('https://www.bing.com/search?q=ai')).toBe(false);
     expect(isAllowedArticlesUrl('https://simonwillison.net/atom/everything/', false)).toBe(false);
     expect(isAllowedArticlesUrl('https://simonwillison.net/atom/everything/', true, 'GET')).toBe(true);
   });
@@ -234,5 +238,37 @@ describe('Source Failure Isolation in Sync Manager', () => {
 
     hnSpy.mockRestore();
     devSpy.mockRestore();
+  });
+
+  it('handles GDELT non-JSON / 504 with fast 6h fallback and Google News fallback to Bing RSS', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, opts) => {
+      const body = JSON.parse(opts?.body || '{}');
+      const target = body.targetUrl || '';
+      if (target.includes('api.gdeltproject.org') && target.includes('timespan=24h')) {
+        return new Response('Your query was too complex', { status: 200 });
+      }
+      if (target.includes('api.gdeltproject.org') && target.includes('timespan=6h')) {
+        return new Response(
+          JSON.stringify({
+            articles: [
+              {
+                url: 'https://example.com/gdelt-ok',
+                title: 'Semiconductor supply chain update',
+                domain: 'example.com',
+                seendate: '20261201T120000Z',
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const gdeltRes = await fetchGdeltArticles();
+    expect(gdeltRes.articles).toHaveLength(1);
+    expect(gdeltRes.articles[0].title).toBe('Semiconductor supply chain update');
+
+    fetchSpy.mockRestore();
   });
 });

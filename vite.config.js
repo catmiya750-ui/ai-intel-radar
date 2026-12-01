@@ -128,13 +128,25 @@ function attachArticlesProxyMiddleware(server) {
         return;
       }
 
+      const targetHost = new URL(targetUrl).hostname.toLowerCase();
+      const timeoutMs = targetHost === 'api.gdeltproject.org' ? 18000 : 8000;
+      const reqHeaders = { ...headers };
+      if (targetHost === 'news.google.com' || targetHost === 'www.bing.com') {
+        reqHeaders['User-Agent'] =
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+        reqHeaders['Accept'] =
+          'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8';
+        reqHeaders['Accept-Language'] = 'en-US,en;q=0.9';
+      }
+
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
       let upstreamRes;
       try {
         upstreamRes = await fetch(targetUrl, {
           method: effectiveMethod === 'HEAD' ? 'HEAD' : 'GET',
-          headers,
+          redirect: 'follow',
+          headers: reqHeaders,
           signal: controller.signal,
         });
       } finally {

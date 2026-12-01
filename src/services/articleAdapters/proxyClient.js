@@ -103,7 +103,18 @@ export async function proxyFetch(
 
   const text = await res.text();
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status} from ${extractHostname(targetUrl) || targetUrl}`);
+    let detail = `HTTP ${res.status}`;
+    try {
+      const errJson = JSON.parse(text);
+      if (errJson?.status) {
+        detail = `HTTP ${errJson.status}${errJson.statusText ? ` ${errJson.statusText}` : ''}`;
+      } else if (errJson?.error) {
+        detail = errJson.error;
+      }
+    } catch {
+      // Keep status detail
+    }
+    throw new Error(`${detail} from ${extractHostname(targetUrl) || targetUrl}`);
   }
 
   return {
@@ -123,7 +134,7 @@ export function parseXmlFeed(xmlText) {
     if (rssItems.length > 0) {
       return rssItems.map((node) => {
         const getTag = (sel) => node.querySelector(sel)?.textContent?.trim() || '';
-        const sourceEl = node.querySelector('source');
+        const sourceEl = node.querySelector('source, News\\:Source, news\\:source');
         const enclosure = node.querySelector('enclosure[url], media\\:content[url], media\\:thumbnail[url]');
         const link =
           getTag('link') ||
