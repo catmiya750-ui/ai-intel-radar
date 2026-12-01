@@ -62,6 +62,33 @@ describe('Article Reader Extractor & SSRF Guard', () => {
     ]);
     expect(res.article.blocks[2].src).toBe('https://engineering.example.com/assets/diagram.webp');
     expect(res.article.blocks[2].caption).toBe('Agent execution graph');
+    expect(res.article.readingTimeMinutes).toBeGreaterThanOrEqual(1);
+  });
+
+  it('filters out junk images (.svg, logo/icon/tracking, small dimensions) and deduplicates consecutive blocks', () => {
+    const html = `
+      <html>
+        <body>
+          <article>
+            <h1>Duplicate Headline</h1>
+            <img src="/static/company-logo.png" width="800" height="400" />
+            <img src="/assets/badge.svg" width="600" height="400" />
+            <img src="/assets/tiny-thumb.png" width="120" height="80" />
+            <img src="/assets/real-chart.png" width="900" height="500" alt="Real Chart" />
+            <img src="/assets/real-chart.png" width="900" height="500" alt="Real Chart" />
+            <p>First unique paragraph with enough length to be kept cleanly.</p>
+            <p>First unique paragraph with enough length to be kept cleanly.</p>
+          </article>
+        </body>
+      </html>
+    `;
+    const res = extractArticleFromHtml(html, 'https://example.com/article');
+    expect(res.ok).toBe(true);
+    const images = res.article.blocks.filter((b) => b.type === 'image');
+    expect(images).toHaveLength(1);
+    expect(images[0].src).toBe('https://example.com/assets/real-chart.png');
+    const paras = res.article.blocks.filter((b) => b.type === 'paragraph');
+    expect(paras).toHaveLength(1);
   });
 
   it('returns ok: false when Cloudflare bot wall or empty body is detected', () => {

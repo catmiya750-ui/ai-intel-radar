@@ -147,6 +147,7 @@ export const DEFAULT_SETTINGS = {
     summaryStyle: 'simple',
     theme: 'linear-zinc',
   },
+  pexelsApiKey: '',
   hallucinationOptimizer: {
     enabled: true,
     strictMode: false,

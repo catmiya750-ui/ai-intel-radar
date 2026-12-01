@@ -31,15 +31,42 @@ function cleanInlineText(html = '') {
     .trim();
 }
 
-function resolveAbsoluteUrl(rawUrl, baseUrl) {
+const JUNK_IMAGE_RE =
+  /(icon|logo|avatar|badge|emoji|sprite|tracking|pixel|button)/i;
+
+function pickBestFromSrcset(srcset = '') {
+  if (typeof srcset !== 'string' || !srcset.trim()) return '';
+  const candidates = srcset
+    .split(',')
+    .map((part) => part.trim().split(/\s+/)[0])
+    .filter(Boolean);
+  return candidates[candidates.length - 1] || candidates[0] || '';
+}
+
+function resolveAbsoluteImageUrl(rawUrl, baseUrl) {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('javascript:')) {
+  if (
+    !trimmed ||
+    trimmed.startsWith('data:image') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('javascript:')
+  ) {
     return null;
   }
   try {
     const resolved = new URL(trimmed, baseUrl);
-    if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') {
+    if (resolved.protocol === 'http:') {
+      resolved.protocol = 'https:';
+    }
+    if (resolved.protocol !== 'https:') {
+      return null;
+    }
+    const lowerPath = (resolved.pathname + resolved.search).toLowerCase();
+    if (lowerPath.endsWith('.svg') || lowerPath.endsWith('.ico') || lowerPath.includes('.svg?')) {
+      return null;
+    }
+    if (JUNK_IMAGE_RE.test(resolved.toString())) {
       return null;
     }
     return resolved.toString();
@@ -55,6 +82,22 @@ function getAttr(tagHtml, attrName) {
   );
   const match = tagHtml.match(re);
   return match ? decodeEntities(match[1] ?? match[2] ?? match[3] ?? '').trim() : '';
+}
+
+function isValidImageTag(tagHtml, baseUrl) {
+  const widthVal = parseInt(getAttr(tagHtml, 'width'), 10);
+  const heightVal = parseInt(getAttr(tagHtml, 'height'), 10);
+  if (Number.isFinite(widthVal) && widthVal > 0 && widthVal < 300) return null;
+  if (Number.isFinite(heightVal) && heightVal > 0 && heightVal < 180) return null;
+
+  const rawSrc =
+    getAttr(tagHtml, 'src') ||
+    getAttr(tagHtml, 'data-src') ||
+    getAttr(tagHtml, 'data-lazy-src') ||
+    pickBestFromSrcset(getAttr(tagHtml, 'srcset')) ||
+    pickBestFromSrcset(getAttr(tagHtml, 'data-srcset'));
+
+  return resolveAbsoluteImageUrl(rawSrc, baseUrl);
 }
 
 function extractMetaContent(html, attrName, attrValue) {
@@ -80,6 +123,12 @@ function extractPrimaryContainer(html) {
       .replace(/<header\b[\s\S]*?<\/header>/gi, ' ')
       .replace(/<footer\b[\s\S]*?<\/footer>/gi, ' ')
       .replace(/<aside\b[\s\S]*?<\/aside>/gi, ' ')
+      .replace(/<form\b[\s\S]*?<\/form>/gi, ' ')
+      .replace(
+        /<div\b[^>]*(?:cookie|consent|gdpr|share-buttons|social-share|newsletter-banner)[^>]*>[\s\S]*?<\/div>/gi,
+        ' '
+      )
+      .replace(/<h1\b[^>]*>[\s\S]*?<\/h1>/gi, ' ')
       .replace(/<!--[\s\S]*?-->/g, ' ');
 
   const articleMatch = html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i);
@@ -131,10 +180,10 @@ export function extractArticleFromHtml(html, baseUrl) {
   const rawOgImage =
     extractMetaContent(html, 'property', 'og:image') ||
     extractMetaContent(html, 'name', 'twitter:image');
-  const leadImage = resolveAbsoluteUrl(rawOgImage, baseUrl);
+  const leadImage = resolveAbsoluteImageUrl(rawOgImage, baseUrl);
 
   const container = extractPrimaryContainer(html);
-  const blocks = [];
+  const rawBlocks = [];
   const seenImageUrls = new Set();
 
   // Single-pass ordered block matcher preserving exact document reading order
@@ -149,7 +198,7 @@ export function extractArticleFromHtml(html, baseUrl) {
       const level = match[1].toLowerCase() === 'h3' ? 3 : 2;
       const text = cleanInlineText(match[2]);
       if (text && text.length >= 2) {
-        blocks.push({ type: 'heading', level, text });
+        rawBlocks.push({ type: 'heading', level, text });
       }
       continue;
     }
@@ -157,7 +206,7 @@ export function extractArticleFromHtml(html, baseUrl) {
     if (match[3] !== undefined) {
       const text = cleanInlineText(match[3]);
       if (text && text.length >= 10) {
-        blocks.push({ type: 'quote', text });
+        rawBlocks.push({ type: 'quote', text });
       }
       continue;
     }
@@ -165,18 +214,19 @@ export function extractArticleFromHtml(html, baseUrl) {
     if (match[4] !== undefined) {
       const text = decodeEntities(match[4].replace(/<[^>]+>/g, '')).trim();
       if (text && text.length >= 4) {
-        blocks.push({ type: 'code', text });
+        rawBlocks.push({ type: 'code', text });
       }
       continue;
     }
 
     if (match[5]) {
+      const ordered = match[5].toLowerCase() === 'ol';
       const itemMatches = match[6].match(/<li\b[^>]*>([\s\S]*?)<\/li>/gi) || [];
       const items = itemMatches
         .map((li) => cleanInlineText(li))
         .filter((t) => t.length > 0);
       if (items.length > 0) {
-        blocks.push({ type: 'list', items });
+        rawBlocks.push({ type: 'list', ordered, items });
       }
       continue;
     }
@@ -184,32 +234,25 @@ export function extractArticleFromHtml(html, baseUrl) {
     if (match[7] !== undefined) {
       const imgTag = match[7].match(/<img\b[^>]*>/i)?.[0];
       if (imgTag) {
-        const rawSrc =
-          getAttr(imgTag, 'src') ||
-          getAttr(imgTag, 'data-src') ||
-          getAttr(imgTag, 'data-lazy-src');
-        const src = resolveAbsoluteUrl(rawSrc, baseUrl);
+        const src = isValidImageTag(imgTag, baseUrl);
         if (src && !seenImageUrls.has(src)) {
           seenImageUrls.add(src);
           const alt = getAttr(imgTag, 'alt') || '';
           const capMatch = match[7].match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
           const caption = capMatch ? cleanInlineText(capMatch[1]) : '';
-          blocks.push({ type: 'image', src, alt, caption });
+          rawBlocks.push({ type: 'image', src, alt, caption });
         }
       }
       continue;
     }
 
     if (match[8] !== undefined) {
-      // Check if paragraph wraps an inline image
       const innerImg = match[8].match(/<img\b[^>]*>/i)?.[0];
       if (innerImg) {
-        const rawSrc =
-          getAttr(innerImg, 'src') || getAttr(innerImg, 'data-src');
-        const src = resolveAbsoluteUrl(rawSrc, baseUrl);
+        const src = isValidImageTag(innerImg, baseUrl);
         if (src && !seenImageUrls.has(src)) {
           seenImageUrls.add(src);
-          blocks.push({
+          rawBlocks.push({
             type: 'image',
             src,
             alt: getAttr(innerImg, 'alt') || '',
@@ -219,20 +262,16 @@ export function extractArticleFromHtml(html, baseUrl) {
       }
       const text = cleanInlineText(match[8]);
       if (text && text.length >= 20) {
-        blocks.push({ type: 'paragraph', text });
+        rawBlocks.push({ type: 'paragraph', text });
       }
       continue;
     }
 
     if (full.toLowerCase().startsWith('<img')) {
-      const rawSrc =
-        getAttr(full, 'src') ||
-        getAttr(full, 'data-src') ||
-        getAttr(full, 'data-lazy-src');
-      const src = resolveAbsoluteUrl(rawSrc, baseUrl);
+      const src = isValidImageTag(full, baseUrl);
       if (src && !seenImageUrls.has(src)) {
         seenImageUrls.add(src);
-        blocks.push({
+        rawBlocks.push({
           type: 'image',
           src,
           alt: getAttr(full, 'alt') || '',
@@ -240,6 +279,17 @@ export function extractArticleFromHtml(html, baseUrl) {
         });
       }
     }
+  }
+
+  // Deduplicate consecutive identical images or paragraphs
+  const blocks = [];
+  for (const block of rawBlocks) {
+    const prev = blocks[blocks.length - 1];
+    if (prev && prev.type === block.type) {
+      if (block.type === 'image' && prev.src === block.src) continue;
+      if (block.type === 'paragraph' && prev.text === block.text) continue;
+    }
+    blocks.push(block);
   }
 
   const textBlocksCount = blocks.filter(
@@ -253,6 +303,18 @@ export function extractArticleFromHtml(html, baseUrl) {
     };
   }
 
+  // Compute readingTimeMinutes (word count / 220)
+  let wordCount = 0;
+  for (const b of blocks) {
+    if (b.text) wordCount += b.text.split(/\s+/).filter(Boolean).length;
+    if (b.items) {
+      for (const li of b.items) {
+        wordCount += li.split(/\s+/).filter(Boolean).length;
+      }
+    }
+  }
+  const readingTimeMinutes = Math.max(1, Math.round(wordCount / 220));
+
   return {
     ok: true,
     article: {
@@ -260,6 +322,7 @@ export function extractArticleFromHtml(html, baseUrl) {
       byline,
       publishedAt,
       leadImage,
+      readingTimeMinutes,
       blocks: blocks.slice(0, 140),
     },
   };

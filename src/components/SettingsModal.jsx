@@ -1708,6 +1708,27 @@ export default function SettingsModal({
                   <option value="technical">Technical TL;DR</option>
                 </select>
               </div>
+
+              <div className="pt-2 border-t border-slate-800/80">
+                <label className="block text-xs font-semibold text-slate-100 mb-1">
+                  Pexels API Key (Optional Reader Photo Fallback)
+                </label>
+                <p className="text-[11px] text-slate-400 mb-1.5">
+                  When an article has no lead image, fetch 1 relevant landscape photo from Pexels (cached 24h).
+                </p>
+                <input
+                  type="password"
+                  value={settings.pexelsApiKey || ''}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      pexelsApiKey: e.target.value,
+                    })
+                  }
+                  placeholder="Optional Pexels API key..."
+                  className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-500/60"
+                />
+              </div>
             </div>
           </section>
 

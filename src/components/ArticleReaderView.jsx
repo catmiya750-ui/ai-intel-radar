@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
@@ -8,6 +8,9 @@ import {
   Lock,
   Calendar,
   User,
+  Clock,
+  Copy,
+  Check,
 } from 'lucide-react';
 import {
   generateEasySummary,
@@ -18,6 +21,8 @@ import EasySummaryBox from './EasySummaryBox';
 import VerifiedFactBadge from './VerifiedFactBadge';
 
 const READER_CACHE_KEY = 'article_reader_cache_v1';
+const PEXELS_CACHE_KEY = 'article_reader_pexels_cache_v1';
+const TWENTY_FOUR_HOURS_MS = 24 * 3600 * 1000;
 
 function loadReaderCache(url) {
   if (!url) return null;
@@ -47,6 +52,129 @@ function saveReaderCache(url, payload) {
   }
 }
 
+function loadPexelsCache(queryKey) {
+  if (!queryKey) return null;
+  try {
+    const raw = localStorage.getItem(PEXELS_CACHE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw);
+    const entry = map?.[queryKey];
+    if (!entry) return null;
+    if (Date.now() - (entry.savedAt || 0) > TWENTY_FOUR_HOURS_MS) return null;
+    return entry.src || null;
+  } catch {
+    return null;
+  }
+}
+
+function savePexelsCache(queryKey, src) {
+  if (!queryKey || !src) return;
+  try {
+    const raw = localStorage.getItem(PEXELS_CACHE_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    map[queryKey] = { src, savedAt: Date.now() };
+    localStorage.setItem(PEXELS_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function SmartArticleImage({
+  src,
+  alt = '',
+  caption = '',
+  variant = 'inline',
+  attribution = null,
+}) {
+  const [hidden, setHidden] = useState(false);
+
+  if (!src || hidden) return null;
+
+  const handleLoad = (e) => {
+    const { naturalWidth, naturalHeight } = e.currentTarget;
+    if (naturalWidth < 320 || naturalHeight < 160) {
+      setHidden(true);
+    }
+  };
+
+  if (variant === 'lead') {
+    return (
+      <figure className="my-6">
+        <img
+          src={src}
+          alt={alt}
+          onLoad={handleLoad}
+          onError={() => setHidden(true)}
+          className="w-full max-h-[380px] aspect-[16/9] object-cover rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+        />
+        {attribution && (
+          <figcaption className="mt-1.5 text-[11px] text-[var(--text-muted)] text-right">
+            {attribution}
+          </figcaption>
+        )}
+      </figure>
+    );
+  }
+
+  return (
+    <figure className="my-7 flex flex-col items-center">
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        onLoad={handleLoad}
+        onError={() => setHidden(true)}
+        className="max-h-[440px] w-auto max-w-full object-contain rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+      />
+      {(caption || alt) && (
+        <figcaption className="mt-2 text-xs text-[var(--text-muted)] text-center">
+          {caption || alt}
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
+function CodeBlock({ text }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Ignore clipboard errors
+    }
+  };
+
+  return (
+    <div className="relative my-6">
+      <button
+        type="button"
+        onClick={handleCopy}
+        className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+        aria-label="Copy code block"
+      >
+        {copied ? (
+          <>
+            <Check className="h-3 w-3 text-emerald-400" />
+            Copied
+          </>
+        ) : (
+          <>
+            <Copy className="h-3 w-3" />
+            Copy
+          </>
+        )}
+      </button>
+      <pre className="rounded-lg bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] p-4 pr-20 overflow-x-auto font-mono text-sm text-[var(--text-primary)]">
+        <code>{text}</code>
+      </pre>
+    </div>
+  );
+}
+
 export default function ArticleReaderView({
   article,
   onClose,
@@ -57,10 +185,12 @@ export default function ArticleReaderView({
   const [loading, setLoading] = useState(false);
   const [extracted, setExtracted] = useState(null);
   const [extractError, setExtractError] = useState('');
-  const [leadImgHidden, setLeadImgHidden] = useState(false);
+  const [pexelsFallbackUrl, setPexelsFallbackUrl] = useState(null);
+  const [scrollProgress, setScrollProgress] = useState(0);
 
   const [summary, setSummary] = useState(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
+  const scrollContainerRef = useRef(null);
 
   useEffect(() => {
     if (!article) return;
@@ -79,8 +209,9 @@ export default function ArticleReaderView({
   useEffect(() => {
     if (!article?.url) return;
     let cancelled = false;
-    setLeadImgHidden(false);
     setExtractError('');
+    setPexelsFallbackUrl(null);
+    setScrollProgress(0);
 
     const cachedSummary = loadEasySummaryCache({
       id: article.id,
@@ -133,7 +264,54 @@ export default function ArticleReaderView({
     };
   }, [article]);
 
-  // Auto-generate local Easy Summary on fallback if user hasn't opened one yet
+  // Optional Free Pexels Fallback when article has no valid leadImage
+  useEffect(() => {
+    if (!article || loading) return;
+    const existingLead = extracted?.leadImage || article.thumbnailUrl;
+    const apiKey = settings?.pexelsApiKey?.trim();
+    if (existingLead || !apiKey) return;
+
+    const query =
+      article.subjectCategory ||
+      article.categories?.[0] ||
+      article.title?.split(' ').slice(0, 4).join(' ') ||
+      'technology';
+    const cacheKey = query.toLowerCase().trim();
+    const cached = loadPexelsCache(cacheKey);
+    if (cached) {
+      setPexelsFallbackUrl(cached);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(
+          `https://api.pexels.com/v1/search?query=${encodeURIComponent(
+            query
+          )}&orientation=landscape&per_page=1`,
+          {
+            headers: { Authorization: apiKey },
+          }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const photoUrl = data?.photos?.[0]?.src?.landscape || null;
+        if (!cancelled && photoUrl) {
+          savePexelsCache(cacheKey, photoUrl);
+          setPexelsFallbackUrl(photoUrl);
+        }
+      } catch {
+        // Ignore Pexels fetch failures
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [article, extracted, loading, settings?.pexelsApiKey]);
+
+  // Auto-generate local Easy Summary on fallback
   useEffect(() => {
     if (!extractError || !article || summary) return;
     let cancelled = false;
@@ -161,14 +339,33 @@ export default function ArticleReaderView({
   const displayByline = extracted?.byline || article.author || null;
   const displayDate =
     extracted?.publishedAt || article.publishedAt || article.timestamp;
+  const displayCategory =
+    article.subjectCategory || article.categories?.[0] || article.kind || null;
+  const readingTimeMinutes = extracted?.readingTimeMinutes || null;
   const leadImage =
-    !leadImgHidden && (extracted?.leadImage || article.thumbnailUrl);
+    extracted?.leadImage || article.thumbnailUrl || pexelsFallbackUrl || null;
+  const leadAttribution =
+    !extracted?.leadImage && !article.thumbnailUrl && pexelsFallbackUrl
+      ? 'Photo via Pexels'
+      : null;
+
   const excerptFallback =
     article.excerpt ||
     article.description ||
     article.text ||
     article.abstract ||
     '';
+
+  const handleScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (maxScroll <= 0) {
+      setScrollProgress(0);
+      return;
+    }
+    setScrollProgress(Math.min(100, Math.max(0, (el.scrollTop / maxScroll) * 100)));
+  };
 
   const handleToggleSummary = async () => {
     if (summary) {
@@ -210,29 +407,58 @@ export default function ArticleReaderView({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full lg:w-[82vw] max-w-5xl bg-zinc-950 border-l border-zinc-800 shadow-2xl flex flex-col h-full animate-drawer-in">
-        {/* Top Action Bar */}
-        <header className="px-4 sm:px-6 py-3.5 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur-md flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+      <div
+        className="relative z-10 w-full lg:w-[82vw] max-w-5xl border-l shadow-2xl flex flex-col h-full animate-drawer-in"
+        style={{
+          backgroundColor: 'var(--bg-canvas)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-primary)',
+        }}
+      >
+        {/* 2px Sticky Reading Progress Bar */}
+        <div className="h-[2px] w-full bg-transparent shrink-0">
+          <div
+            className="h-full transition-[width] duration-75"
+            style={{
+              width: `${scrollProgress}%`,
+              backgroundColor: 'var(--accent-primary)',
+            }}
+          />
+        </div>
+
+        {/* Sticky Top Action Bar */}
+        <header
+          className="sticky top-0 z-20 px-4 sm:px-6 py-3.5 border-b backdrop-blur-md flex flex-wrap items-center justify-between gap-2.5 shrink-0"
+          style={{
+            backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 92%, transparent)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
           <div className="flex items-center gap-2.5 flex-wrap">
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Dashboard
+              Back
             </button>
 
-            <span className="text-[11px] font-medium px-2.5 py-1 rounded-md bg-zinc-900 text-zinc-300 border border-zinc-800">
+            <span
+              className="text-[11px] font-medium px-2.5 py-1 rounded-md border"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+            >
               {article.publisher || article.source || 'Publisher'}
             </span>
-
-            {displayDate && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
-                <Calendar className="h-3 w-3" />
-                {formatPublishedDate(displayDate, article.timestamp)}
-              </span>
-            )}
 
             <VerifiedFactBadge
               score={summary?.factScore ?? article.scores?.credibility}
@@ -249,7 +475,12 @@ export default function ArticleReaderView({
               type="button"
               onClick={handleToggleSummary}
               disabled={loadingSummary}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/35 px-3 py-1.5 text-xs font-medium text-violet-200 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--accent-primary)',
+                color: 'var(--text-primary)',
+              }}
             >
               {loadingSummary ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -272,14 +503,19 @@ export default function ArticleReaderView({
                     timestamp: article.timestamp || Date.now(),
                   })
                 }
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
-                  isBookmarked
-                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                    : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-zinc-100'
-                }`}
+                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer"
+                style={{
+                  backgroundColor: isBookmarked
+                    ? 'var(--accent-soft)'
+                    : 'var(--bg-surface)',
+                  borderColor: isBookmarked
+                    ? 'var(--accent-primary)'
+                    : 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
               >
                 <Bookmark className="h-3.5 w-3.5" />
-                {isBookmarked ? 'Saved' : 'Save'}
+                {isBookmarked ? 'Saved' : 'Bookmark'}
               </button>
             )}
 
@@ -287,76 +523,116 @@ export default function ArticleReaderView({
               href={article.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-100"
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
+              style={{
+                backgroundColor: 'var(--accent-primary)',
+                color: 'var(--accent-primary-fg)',
+              }}
             >
-              Open Original Site
+              Open Original
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
           </div>
         </header>
 
-        {/* Scrollable Reader Body */}
-        <div className="flex-1 overflow-y-auto drawer-scroll-contain px-4 sm:px-8 py-6 sm:py-8">
-          <div className="max-w-3xl mx-auto space-y-6">
+        {/* Scrollable Editorial Reading Column */}
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleScroll}
+          className="flex-1 overflow-y-auto drawer-scroll-contain"
+        >
+          <article className="max-w-[68ch] mx-auto px-4 sm:px-6 py-8">
             {summary && (
-              <EasySummaryBox
-                summary={summary}
-                originalText={excerptFallback || displayTitle}
-                hallucinationEnabled={hallucinationEnabled}
-                onClose={() => setSummary(null)}
-              />
+              <div className="mb-6">
+                <EasySummaryBox
+                  summary={summary}
+                  originalText={excerptFallback || displayTitle}
+                  hallucinationEnabled={hallucinationEnabled}
+                  onClose={() => setSummary(null)}
+                />
+              </div>
             )}
 
-            {/* Article Header */}
-            <div className="space-y-3 border-b border-zinc-800/80 pb-5">
-              <h1 className="text-2xl sm:text-3xl font-bold text-zinc-100 leading-tight">
+            {/* Editorial Article Header */}
+            <header className="space-y-3 border-b border-[var(--border-subtle)] pb-5 mb-6">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+                {displayCategory && (
+                  <span
+                    className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent-primary)',
+                    }}
+                  >
+                    {displayCategory}
+                  </span>
+                )}
+                <span className="font-medium text-[var(--text-primary)]">
+                  {article.publisher || article.source || 'Publisher'}
+                </span>
+                {displayDate && (
+                  <span className="inline-flex items-center gap-1">
+                    <span>&middot;</span>
+                    <Calendar className="h-3 w-3" />
+                    {formatPublishedDate(displayDate, article.timestamp)}
+                  </span>
+                )}
+                {readingTimeMinutes && (
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    <span>&middot;</span>
+                    <Clock className="h-3 w-3" />
+                    {readingTimeMinutes} min read
+                  </span>
+                )}
+              </div>
+
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight leading-snug text-[var(--text-primary)]">
                 {displayTitle}
               </h1>
+
               {displayByline && (
-                <div className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+                <div className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                   <User className="h-3.5 w-3.5" />
                   <span>By {displayByline}</span>
                 </div>
               )}
-            </div>
+            </header>
 
             {leadImage && (
-              <figure className="my-4">
-                <img
-                  src={leadImage}
-                  alt={displayTitle}
-                  onError={() => setLeadImgHidden(true)}
-                  className="w-full max-h-[420px] object-cover rounded-xl border border-zinc-800 bg-zinc-900"
-                />
-              </figure>
+              <SmartArticleImage
+                src={leadImage}
+                alt={displayTitle}
+                variant="lead"
+                attribution={leadAttribution}
+              />
             )}
 
             {loading ? (
               <div className="space-y-4 py-6">
-                <div className="flex items-center gap-2 text-xs text-zinc-400">
-                  <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
-                  <span>Extracting clean article layout...</span>
+                <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Extracting clean editorial layout...</span>
                 </div>
-                <div className="h-4 bg-zinc-900 rounded animate-pulse w-full" />
-                <div className="h-4 bg-zinc-900 rounded animate-pulse w-11/12" />
-                <div className="h-4 bg-zinc-900 rounded animate-pulse w-4/5" />
-                <div className="h-48 bg-zinc-900 rounded-xl animate-pulse w-full" />
+                <div className="h-4 bg-[var(--bg-surface-elevated)] rounded animate-pulse w-full" />
+                <div className="h-4 bg-[var(--bg-surface-elevated)] rounded animate-pulse w-11/12" />
+                <div className="h-4 bg-[var(--bg-surface-elevated)] rounded animate-pulse w-4/5" />
+                <div className="h-48 bg-[var(--bg-surface-elevated)] rounded-xl animate-pulse w-full" />
               </div>
             ) : extracted?.blocks?.length > 0 ? (
-              <div className="space-y-4 text-[15px] text-zinc-200 leading-relaxed">
+              <div>
                 {extracted.blocks.map((block, idx) => {
                   if (block.type === 'heading') {
                     return block.level === 3 ? (
                       <h3
                         key={idx}
-                        className="text-lg font-semibold text-zinc-100 pt-3"
+                        className="text-lg font-semibold mt-7 mb-2.5 tracking-tight text-[var(--text-primary)]"
                       >
                         {block.text}
                       </h3>
                     ) : (
                       <h2
                         key={idx}
-                        className="text-xl font-bold text-zinc-100 pt-4"
+                        className="text-xl font-semibold mt-8 mb-3 tracking-tight text-[var(--text-primary)]"
                       >
                         {block.text}
                       </h2>
@@ -365,7 +641,10 @@ export default function ArticleReaderView({
 
                   if (block.type === 'paragraph') {
                     return (
-                      <p key={idx} className="text-zinc-300 leading-relaxed">
+                      <p
+                        key={idx}
+                        className="text-[17px] leading-[1.75] text-[var(--text-primary)]/90 mb-5"
+                      >
                         {block.text}
                       </p>
                     );
@@ -373,23 +652,13 @@ export default function ArticleReaderView({
 
                   if (block.type === 'image') {
                     return (
-                      <figure key={idx} className="my-6">
-                        <img
-                          src={block.src}
-                          alt={block.alt || ''}
-                          loading="lazy"
-                          onError={(e) => {
-                            e.currentTarget.closest('figure').style.display =
-                              'none';
-                          }}
-                          className="w-full max-h-[460px] object-contain rounded-xl border border-zinc-800 bg-zinc-900"
-                        />
-                        {(block.caption || block.alt) && (
-                          <figcaption className="text-xs text-zinc-400 mt-2 text-center">
-                            {block.caption || block.alt}
-                          </figcaption>
-                        )}
-                      </figure>
+                      <SmartArticleImage
+                        key={idx}
+                        src={block.src}
+                        alt={block.alt || ''}
+                        caption={block.caption || ''}
+                        variant="inline"
+                      />
                     );
                   }
 
@@ -397,7 +666,7 @@ export default function ArticleReaderView({
                     return (
                       <blockquote
                         key={idx}
-                        className="border-l-2 border-cyan-500/60 pl-4 py-1 italic text-zinc-300 bg-zinc-900/50 rounded-r-lg"
+                        className="border-l-2 border-[var(--accent-primary)] pl-4 italic text-[var(--text-secondary)] my-6 text-[16px] leading-relaxed"
                       >
                         {block.text}
                       </blockquote>
@@ -405,26 +674,22 @@ export default function ArticleReaderView({
                   }
 
                   if (block.type === 'code') {
-                    return (
-                      <pre
-                        key={idx}
-                        className="rounded-xl bg-zinc-900 border border-zinc-800 p-4 overflow-x-auto text-xs text-zinc-200 font-mono"
-                      >
-                        <code>{block.text}</code>
-                      </pre>
-                    );
+                    return <CodeBlock key={idx} text={block.text} />;
                   }
 
                   if (block.type === 'list') {
+                    const ListTag = block.ordered ? 'ol' : 'ul';
                     return (
-                      <ul
+                      <ListTag
                         key={idx}
-                        className="list-disc pl-6 space-y-1.5 text-zinc-300"
+                        className={`${
+                          block.ordered ? 'list-decimal' : 'list-disc'
+                        } pl-6 space-y-2 mb-5 text-[17px] leading-[1.7] text-[var(--text-primary)]/90`}
                       >
                         {block.items.map((li, liIdx) => (
                           <li key={liIdx}>{li}</li>
                         ))}
-                      </ul>
+                      </ListTag>
                     );
                   }
 
@@ -433,22 +698,22 @@ export default function ArticleReaderView({
               </div>
             ) : (
               /* Graceful Paywall / Blocked-Site Fallback */
-              <div className="rounded-xl bg-zinc-900/80 border border-zinc-800 p-5 space-y-4">
-                <div className="flex items-start gap-2.5 text-amber-300 text-xs">
+              <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 space-y-4">
+                <div className="flex items-start gap-2.5 text-amber-400 text-xs">
                   <Lock className="h-4 w-4 shrink-0 mt-0.5" />
                   <div>
                     <div className="font-semibold">
                       {extractError ||
                         'This publisher restricts in-app reading.'}
                     </div>
-                    <p className="text-zinc-400 mt-1">
+                    <p className="text-[var(--text-secondary)] mt-1">
                       Showing the available RSS / HN excerpt and Easy Summary below.
                     </p>
                   </div>
                 </div>
 
                 {excerptFallback && (
-                  <p className="text-sm text-zinc-300 leading-relaxed border-t border-zinc-800 pt-3">
+                  <p className="text-[16px] text-[var(--text-primary)]/90 leading-[1.75] border-t border-[var(--border-subtle)] pt-3">
                     {excerptFallback}
                   </p>
                 )}
@@ -457,14 +722,18 @@ export default function ArticleReaderView({
                   href={article.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 px-4 py-2 text-xs font-semibold text-zinc-950"
+                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold"
+                  style={{
+                    backgroundColor: 'var(--accent-primary)',
+                    color: 'var(--accent-primary-fg)',
+                  }}
                 >
                   This publisher restricts in-app reading — Open Original Article
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               </div>
             )}
-          </div>
+          </article>
         </div>
       </div>
     </div>

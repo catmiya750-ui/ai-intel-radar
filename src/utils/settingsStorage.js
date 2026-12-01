@@ -56,6 +56,8 @@ export function mergeWithDefaults(candidate) {
           (p) => p && typeof p.name === 'string' && p.name.trim()
         )
       : [],
+    pexelsApiKey:
+      typeof candidate.pexelsApiKey === 'string' ? candidate.pexelsApiKey : '',
     uiPreferences: {
       autoCollapseLongTweets:
         typeof candidate.uiPreferences?.autoCollapseLongTweets === 'boolean'
