@@ -7,6 +7,7 @@ import {
   filterLast7DaysArticles,
   buildLocalWeeklySummary,
 } from '../../utils/radarGrouping.js';
+import { formatLocalCleanMarkdown } from '../../utils/cleanMarkdownFormatter.js';
 
 describe('Article Reader Extractor & SSRF Guard', () => {
   it('blocks private IPs, localhost, and non-HTTPS URLs', () => {
@@ -103,6 +104,37 @@ describe('Article Reader Extractor & SSRF Guard', () => {
     expect(res.article.markdown).toContain('```ts\nconst x = 1;\n```');
     expect(res.article.markdown).toContain('| Model | Latency |');
     expect(res.article.markdown).toContain('| Flash | 120ms |');
+  });
+
+  it('preserves h5 headings, extracts headings index, auto-lists 4+ short blurbs, and formats Clean MD', () => {
+    const html = `
+      <html>
+        <head><meta property="og:site_name" content="Hetzner Cloud" /></head>
+        <body>
+          <main>
+            <h2>Cloud Features</h2>
+            <h5>Dedicated vCPU</h5>
+            <p>GDPR-compliant: EU data centers with ISO 27001 certification.</p>
+            <p>NVMe SSD storage included on every instance.</p>
+            <p>Hourly billing with predictable monthly caps.</p>
+            <p>Private networking and DDoS protection built in.</p>
+          </main>
+        </body>
+      </html>
+    `;
+    const res = extractArticleFromHtml(html, 'https://hetzner.com/cloud');
+    expect(res.ok).toBe(true);
+    expect(res.article.publisher).toBe('Hetzner Cloud');
+    expect(res.article.headings.map((h) => h.text)).toEqual([
+      'Cloud Features',
+      'Dedicated vCPU',
+    ]);
+    expect(res.article.markdown).toContain('#### Dedicated vCPU');
+    expect(res.article.markdown).toContain('- GDPR-compliant: EU data centers');
+
+    const cleaned = formatLocalCleanMarkdown(res.article.markdown, 'Hetzner');
+    expect(cleaned).toContain('> **TL;DR:**');
+    expect(cleaned).toContain('- **GDPR-compliant:**');
   });
 
   it('returns ok: false when Cloudflare bot wall or empty body is detected', () => {

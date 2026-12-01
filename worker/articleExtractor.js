@@ -170,35 +170,37 @@ function convertInlineHtmlToMarkdown(html = '', baseUrl, seenImageUrls) {
     return `\n\n![${alt}](${src})\n\n`;
   });
 
-  // Inline code
+  // Inline code (before bold/italic so code content stays verbatim)
   out = out.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
     const text = decodeEntities(inner.replace(/<[^>]+>/g, '')).trim();
     return text ? `\`${text.replace(/`/g, "'")}\`` : '';
   });
 
-  // Links
+  // Strong / bold (allow nested inline tags inside)
+  out = out.replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, __, inner) => {
+    const text = convertInlineHtmlToMarkdown(inner, baseUrl, seenImageUrls);
+    return text ? `**${text.replace(/^\*\*|\*\*$/g, '')}**` : '';
+  });
+
+  // Em / italic
+  out = out.replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, __, inner) => {
+    const text = convertInlineHtmlToMarkdown(inner, baseUrl, seenImageUrls);
+    return text ? `*${text.replace(/^\*|\*$/g, '')}*` : '';
+  });
+
+  // Links (preserve inner bold/code formatting)
   out = out.replace(
     /<a\b([^>]*)>([\s\S]*?)<\/a>/gi,
     (_, attrs, inner) => {
       const href = resolveAbsoluteUrl(getAttr(`<a ${attrs}>`, 'href'), baseUrl);
-      const label = cleanPlainText(inner);
+      const label = convertInlineHtmlToMarkdown(inner, baseUrl, seenImageUrls)
+        .replace(/\n+/g, ' ')
+        .trim();
       if (!label) return '';
       if (!href) return label;
       return `[${label.replace(/[\[\]]/g, '')}](${href})`;
     }
   );
-
-  // Strong / bold
-  out = out.replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, __, inner) => {
-    const text = cleanPlainText(inner);
-    return text ? `**${text}**` : '';
-  });
-
-  // Em / italic
-  out = out.replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, __, inner) => {
-    const text = cleanPlainText(inner);
-    return text ? `*${text}*` : '';
-  });
 
   // Line breaks
   out = out.replace(/<br\s*\/?>/gi, '  \n');
@@ -246,6 +248,49 @@ function convertTableToMarkdown(tableHtml, baseUrl, seenImageUrls) {
   ].join('\n');
 }
 
+function slugifyHeading(text = '') {
+  return (
+    String(text)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'section'
+  );
+}
+
+/**
+ * If a section under a heading contains 4+ consecutive short standalone paragraphs
+ * (< 220 chars each), auto-convert them into clean Markdown bullet points.
+ */
+function autoListShortBlurbs(blocks) {
+  const result = [];
+  let i = 0;
+  while (i < blocks.length) {
+    if (blocks[i].type === 'paragraph' && blocks[i].md.length < 220) {
+      let j = i;
+      while (
+        j < blocks.length &&
+        blocks[j].type === 'paragraph' &&
+        blocks[j].md.length < 220 &&
+        !blocks[j].md.startsWith('![')
+      ) {
+        j += 1;
+      }
+      if (j - i >= 4) {
+        const bullets = blocks
+          .slice(i, j)
+          .map((b) => `- ${b.md}`)
+          .join('\n');
+        result.push({ type: 'list', md: bullets });
+        i = j;
+        continue;
+      }
+    }
+    result.push(blocks[i]);
+    i += 1;
+  }
+  return result;
+}
+
 export function extractArticleFromHtml(html, baseUrl) {
   if (typeof html !== 'string' || !html.trim()) {
     return { ok: false, reason: 'Empty HTML response' };
@@ -269,6 +314,16 @@ export function extractArticleFromHtml(html, baseUrl) {
     cleanPlainText(h1Match?.[1] || '') ||
     cleanPlainText(titleTagMatch?.[1] || '');
 
+  const publisher =
+    cleanPlainText(extractMetaContent(html, 'property', 'og:site_name')) ||
+    (() => {
+      try {
+        return new URL(baseUrl).hostname.replace(/^www\./i, '');
+      } catch {
+        return null;
+      }
+    })();
+
   const byline =
     cleanPlainText(extractMetaContent(html, 'name', 'author')) ||
     cleanPlainText(extractMetaContent(html, 'property', 'article:author')) ||
@@ -286,29 +341,38 @@ export function extractArticleFromHtml(html, baseUrl) {
   const leadImage = resolveAbsoluteImageUrl(rawOgImage, baseUrl);
 
   const container = extractPrimaryContainer(html);
-  const chunks = [];
+  const rawBlocks = [];
+  const headings = [];
   const seenImageUrls = new Set();
 
   const blockRegex =
-    /<(h[234])\b[^>]*>([\s\S]*?)<\/\1>|<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>|<pre\b([^>]*)>([\s\S]*?)<\/pre>|<table\b[^>]*>([\s\S]*?)<\/table>|<(ul|ol)\b[^>]*>([\s\S]*?)<\/\7>|<figure\b[^>]*>([\s\S]*?)<\/figure>|<p\b[^>]*>([\s\S]*?)<\/p>|<img\b[^>]*>/gi;
+    /<(h[2345])\b[^>]*>([\s\S]*?)<\/\1>|<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>|<pre\b([^>]*)>([\s\S]*?)<\/pre>|<table\b[^>]*>([\s\S]*?)<\/table>|<(ul|ol)\b[^>]*>([\s\S]*?)<\/\7>|<figure\b[^>]*>([\s\S]*?)<\/figure>|<p\b[^>]*>([\s\S]*?)<\/p>|<hr\b[^>]*\/?>|<img\b[^>]*>/gi;
 
   let match;
-  let lastChunk = '';
-  const pushChunk = (md) => {
+  let lastMd = '';
+  const pushBlock = (type, md) => {
     const trimmed = (md || '').trim();
-    if (!trimmed || trimmed === lastChunk) return;
-    lastChunk = trimmed;
-    chunks.push(trimmed);
+    if (!trimmed || trimmed === lastMd) return;
+    if (
+      title &&
+      trimmed.replace(/^#+\s*/, '').toLowerCase() === title.toLowerCase()
+    ) {
+      return;
+    }
+    lastMd = trimmed;
+    rawBlocks.push({ type, md: trimmed });
   };
 
   while ((match = blockRegex.exec(container)) !== null) {
     const full = match[0];
 
     if (match[1]) {
-      const level = Number(match[1].slice(1));
+      const rawLevel = Number(match[1].slice(1));
+      const level = Math.min(4, Math.max(2, rawLevel)); // h5 -> ####
       const text = cleanPlainText(match[2]);
       if (text && text.length >= 2) {
-        pushChunk(`${'#'.repeat(level)} ${text}`);
+        headings.push({ level, text, id: slugifyHeading(text) });
+        pushBlock('heading', `${'#'.repeat(level)} ${text}`);
       }
       continue;
     }
@@ -316,7 +380,8 @@ export function extractArticleFromHtml(html, baseUrl) {
     if (match[3] !== undefined) {
       const text = convertInlineHtmlToMarkdown(match[3], baseUrl, seenImageUrls);
       if (text && text.length >= 10) {
-        pushChunk(
+        pushBlock(
+          'quote',
           text
             .split('\n')
             .map((line) => `> ${line}`)
@@ -337,14 +402,14 @@ export function extractArticleFromHtml(html, baseUrl) {
       const lang = codeClassMatch?.[1] || preClassMatch?.[1] || '';
       const text = decodeEntities(match[5].replace(/<[^>]+>/g, '')).trim();
       if (text && text.length >= 4) {
-        pushChunk(`\`\`\`${lang}\n${text}\n\`\`\``);
+        pushBlock('code', `\`\`\`${lang}\n${text}\n\`\`\``);
       }
       continue;
     }
 
     if (match[6] !== undefined) {
       const tableMd = convertTableToMarkdown(match[6], baseUrl, seenImageUrls);
-      if (tableMd) pushChunk(tableMd);
+      if (tableMd) pushBlock('table', tableMd);
       continue;
     }
 
@@ -355,7 +420,8 @@ export function extractArticleFromHtml(html, baseUrl) {
         .map((li) => convertInlineHtmlToMarkdown(li, baseUrl, seenImageUrls))
         .filter((t) => t.length > 0);
       if (items.length > 0) {
-        pushChunk(
+        pushBlock(
+          'list',
           items
             .map((item, idx) => (ordered ? `${idx + 1}. ${item}` : `- ${item}`))
             .join('\n')
@@ -370,11 +436,15 @@ export function extractArticleFromHtml(html, baseUrl) {
         const src = isValidImageTag(imgTag, baseUrl);
         if (src && !seenImageUrls.has(src)) {
           seenImageUrls.add(src);
-          const capMatch = match[9].match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
+          const capMatch = match[9].match(
+            /<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i
+          );
           const caption = capMatch ? cleanPlainText(capMatch[1]) : '';
           const alt =
-            caption || getAttr(imgTag, 'alt').replace(/[\[\]]/g, '') || 'Article image';
-          pushChunk(`![${alt}](${src})`);
+            caption ||
+            getAttr(imgTag, 'alt').replace(/[\[\]]/g, '') ||
+            'Article image';
+          pushBlock('image', `![${alt}](${src})`);
         }
       }
       continue;
@@ -383,9 +453,14 @@ export function extractArticleFromHtml(html, baseUrl) {
     if (match[10] !== undefined) {
       const md = convertInlineHtmlToMarkdown(match[10], baseUrl, seenImageUrls);
       const plain = md.replace(/!\[[^\]]*\]\([^)]+\)/g, '').trim();
-      if (md && (plain.length >= 20 || md.includes('!['))) {
-        pushChunk(md);
+      if (md && (plain.length >= 16 || md.includes('!['))) {
+        pushBlock('paragraph', md);
       }
+      continue;
+    }
+
+    if (full.toLowerCase().startsWith('<hr')) {
+      pushBlock('hr', '---');
       continue;
     }
 
@@ -393,14 +468,18 @@ export function extractArticleFromHtml(html, baseUrl) {
       const src = isValidImageTag(full, baseUrl);
       if (src && !seenImageUrls.has(src)) {
         seenImageUrls.add(src);
-        const alt = getAttr(full, 'alt').replace(/[\[\]]/g, '') || 'Article image';
-        pushChunk(`![${alt}](${src})`);
+        const alt =
+          getAttr(full, 'alt').replace(/[\[\]]/g, '') || 'Article image';
+        pushBlock('image', `![${alt}](${src})`);
       }
     }
   }
 
-  const markdown = chunks
+  const structuredBlocks = autoListShortBlurbs(rawBlocks);
+
+  const markdown = structuredBlocks
     .slice(0, 140)
+    .map((b) => b.md)
     .join('\n\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -424,11 +503,13 @@ export function extractArticleFromHtml(html, baseUrl) {
     ok: true,
     article: {
       title: title || 'Untitled Article',
+      publisher,
       byline,
       publishedAt,
-      leadImage,
       readingTimeMinutes,
+      leadImage,
       markdown,
+      headings,
       sourceUrl: baseUrl,
     },
   };

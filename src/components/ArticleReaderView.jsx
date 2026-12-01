@@ -8,24 +8,26 @@ import {
   Loader2,
   Sparkles,
   Lock,
-  Calendar,
-  User,
-  Clock,
   Copy,
   Check,
   Download,
   FileCode2,
   BookOpenText,
+  Wand2,
 } from 'lucide-react';
 import {
   generateEasySummary,
   loadEasySummaryCache,
 } from '../utils/easySummarizer';
+import {
+  generateCleanMarkdown,
+  loadCleanMarkdownCache,
+} from '../utils/cleanMarkdownFormatter';
 import { formatPublishedDate } from '../utils/dataFetcher';
 import EasySummaryBox from './EasySummaryBox';
 import VerifiedFactBadge from './VerifiedFactBadge';
 
-const READER_CACHE_KEY = 'article_reader_md_cache_v1';
+const READER_CACHE_KEY = 'article_reader_md_cache_v2';
 const PEXELS_CACHE_KEY = 'article_reader_pexels_cache_v1';
 const TWENTY_FOUR_HOURS_MS = 24 * 3600 * 1000;
 
@@ -187,7 +189,7 @@ function FencedCodeBlock({ children }) {
       </button>
       <pre
         ref={preRef}
-        className="rounded-lg bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] p-4 pr-20 overflow-x-auto font-mono text-sm text-[var(--text-primary)]"
+        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-4 pr-20 overflow-x-auto font-mono text-sm text-[var(--text-primary)]"
       >
         {children}
       </pre>
@@ -210,6 +212,10 @@ export default function ArticleReaderView({
 
   const [viewMode, setViewMode] = useState('reader'); // 'reader' | 'raw'
   const [copiedMd, setCopiedMd] = useState(false);
+
+  const [cleanMdActive, setCleanMdActive] = useState(false);
+  const [cleanMdResult, setCleanMdResult] = useState(null);
+  const [loadingCleanMd, setLoadingCleanMd] = useState(false);
 
   const [summary, setSummary] = useState(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
@@ -236,6 +242,10 @@ export default function ArticleReaderView({
     setPexelsFallbackUrl(null);
     setScrollProgress(0);
     setViewMode('reader');
+    setCleanMdActive(false);
+
+    const cachedClean = loadCleanMarkdownCache(article.url);
+    setCleanMdResult(cachedClean || null);
 
     const cachedSummary = loadEasySummaryCache({
       id: article.id,
@@ -357,24 +367,29 @@ export default function ArticleReaderView({
   const markdownComponents = useMemo(
     () => ({
       h2: ({ children }) => (
-        <h2 className="text-xl font-semibold mt-8 mb-3 tracking-tight text-[var(--text-primary)]">
+        <h2 className="text-xl font-semibold mt-10 mb-4 pb-2 border-b border-[var(--border-subtle)] text-[var(--text-primary)]">
           {children}
         </h2>
       ),
       h3: ({ children }) => (
-        <h3 className="text-lg font-semibold mt-7 mb-2.5 tracking-tight text-[var(--text-primary)]">
+        <h3 className="text-lg font-semibold mt-7 mb-3 text-[var(--text-primary)]">
           {children}
         </h3>
       ),
       h4: ({ children }) => (
-        <h4 className="text-base font-semibold mt-6 mb-2 tracking-tight text-[var(--text-primary)]">
+        <h4 className="text-base font-semibold mt-6 mb-2 text-[var(--text-primary)]">
           {children}
         </h4>
       ),
       p: ({ children }) => (
-        <p className="text-[17px] leading-[1.75] text-[var(--text-primary)]/90 mb-5">
+        <p className="text-[16.5px] leading-[1.78] text-[var(--text-primary)]/90 mb-5">
           {children}
         </p>
+      ),
+      strong: ({ children }) => (
+        <strong className="font-semibold text-[var(--text-primary)]">
+          {children}
+        </strong>
       ),
       a: ({ href, children }) => (
         <a
@@ -388,20 +403,21 @@ export default function ArticleReaderView({
         </a>
       ),
       blockquote: ({ children }) => (
-        <blockquote className="border-l-2 border-[var(--accent-primary)] pl-4 italic text-[var(--text-secondary)] my-6">
+        <blockquote className="my-6 px-4 py-3 rounded-r-lg border-l-[3px] border-[var(--accent-primary)] bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] italic">
           {children}
         </blockquote>
       ),
       ul: ({ children }) => (
-        <ul className="list-disc pl-6 space-y-2 mb-5 text-[17px] leading-[1.7] text-[var(--text-primary)]/90">
+        <ul className="my-5 pl-6 space-y-2.5 list-disc marker:text-[var(--accent-primary)] text-[16.5px] leading-[1.75] text-[var(--text-primary)]/90">
           {children}
         </ul>
       ),
       ol: ({ children }) => (
-        <ol className="list-decimal pl-6 space-y-2 mb-5 text-[17px] leading-[1.7] text-[var(--text-primary)]/90">
+        <ol className="my-5 pl-6 space-y-2.5 list-decimal marker:text-[var(--accent-primary)] text-[16.5px] leading-[1.75] text-[var(--text-primary)]/90">
           {children}
         </ol>
       ),
+      hr: () => <hr className="my-8 border-[var(--border-subtle)]" />,
       pre: ({ children }) => <FencedCodeBlock>{children}</FencedCodeBlock>,
       code: ({ className, children, ...props }) => {
         const isBlock = Boolean(className);
@@ -414,7 +430,7 @@ export default function ArticleReaderView({
         }
         return (
           <code
-            className="rounded px-1.5 py-0.5 font-mono text-[0.9em] border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-[var(--text-primary)]"
+            className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] font-mono text-[0.9em] text-[var(--accent-primary)]"
             {...props}
           >
             {children}
@@ -434,12 +450,12 @@ export default function ArticleReaderView({
         </thead>
       ),
       th: ({ children }) => (
-        <th className="px-3 py-2 font-semibold border-b border-[var(--border-subtle)]">
+        <th className="px-3.5 py-2.5 font-semibold border-b border-[var(--border-subtle)]">
           {children}
         </th>
       ),
       td: ({ children }) => (
-        <td className="px-3 py-2 border-b border-[var(--border-subtle)] text-[var(--text-secondary)]">
+        <td className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] text-[var(--text-secondary)]">
           {children}
         </td>
       ),
@@ -454,6 +470,8 @@ export default function ArticleReaderView({
 
   const hallucinationEnabled = settings?.hallucinationOptimizer?.enabled !== false;
   const displayTitle = extracted?.title || article.title;
+  const displayPublisher =
+    extracted?.publisher || article.publisher || article.source || 'Publisher';
   const displayByline = extracted?.byline || article.author || null;
   const displayDate =
     extracted?.publishedAt || article.publishedAt || article.timestamp;
@@ -474,12 +492,17 @@ export default function ArticleReaderView({
     article.abstract ||
     '';
 
+  const renderedMarkdown =
+    cleanMdActive && cleanMdResult?.markdown
+      ? cleanMdResult.markdown
+      : extracted?.markdown || '';
+
   const exportableMarkdown = (() => {
     const frontmatter = [
       '---',
       `title: "${String(displayTitle).replace(/"/g, '\\"')}"`,
       `source: "${article.url}"`,
-      `publisher: "${article.publisher || article.source || ''}"`,
+      `publisher: "${displayPublisher}"`,
       displayByline ? `author: "${displayByline}"` : null,
       displayDate ? `published: "${displayDate}"` : null,
       '---',
@@ -488,8 +511,7 @@ export default function ArticleReaderView({
       .filter((line) => line !== null)
       .join('\n');
 
-    const body =
-      extracted?.markdown || `# ${displayTitle}\n\n${excerptFallback}`;
+    const body = renderedMarkdown || excerptFallback;
     return `${frontmatter}# ${displayTitle}\n\n${body}\n`;
   })();
 
@@ -530,6 +552,31 @@ export default function ArticleReaderView({
     URL.revokeObjectURL(url);
   };
 
+  const handleToggleCleanMd = async () => {
+    if (cleanMdActive) {
+      setCleanMdActive(false);
+      return;
+    }
+    if (cleanMdResult?.markdown) {
+      setCleanMdActive(true);
+      return;
+    }
+    const sourceMd = extracted?.markdown || excerptFallback;
+    if (!sourceMd) return;
+
+    setLoadingCleanMd(true);
+    try {
+      const res = await generateCleanMarkdown(
+        { url: article.url, title: displayTitle, markdown: sourceMd },
+        settings
+      );
+      setCleanMdResult(res);
+      setCleanMdActive(true);
+    } finally {
+      setLoadingCleanMd(false);
+    }
+  };
+
   const handleToggleSummary = async () => {
     if (summary) {
       setSummary(null);
@@ -551,6 +598,12 @@ export default function ArticleReaderView({
       setLoadingSummary(false);
     }
   };
+
+  const metaParts = [
+    displayPublisher,
+    displayDate ? formatPublishedDate(displayDate, article.timestamp) : null,
+    readingTimeMinutes ? `${readingTimeMinutes} min read` : null,
+  ].filter(Boolean);
 
   return (
     <div
@@ -584,9 +637,9 @@ export default function ArticleReaderView({
           />
         </div>
 
-        {/* Sticky Top Action Bar */}
+        {/* Sticky Top Action Bar (flex-wrap prevents right-edge clipping) */}
         <header
-          className="sticky top-0 z-20 px-4 sm:px-6 py-3 border-b backdrop-blur-md flex flex-wrap items-center justify-between gap-2 shrink-0"
+          className="sticky top-0 z-20 px-4 sm:px-6 py-2.5 border-b backdrop-blur-md flex flex-wrap items-center justify-between gap-2 shrink-0"
           style={{
             backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 92%, transparent)',
             borderColor: 'var(--border-subtle)',
@@ -596,7 +649,7 @@ export default function ArticleReaderView({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-subtle)',
@@ -607,29 +660,6 @@ export default function ArticleReaderView({
               Back
             </button>
 
-            <span
-              className="text-[11px] font-medium px-2.5 py-1 rounded-md border"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              {article.publisher || article.source || 'Publisher'}
-            </span>
-
-            <VerifiedFactBadge
-              score={summary?.factScore ?? article.scores?.credibility}
-              breakdown={
-                summary?.factBreakdown ||
-                'Source credibility & citation verification'
-              }
-              enabled={hallucinationEnabled}
-            />
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* View Mode Toggle: Reader | Raw .md */}
             <div
               className="inline-flex rounded-lg border p-0.5 text-[11px]"
               style={{
@@ -640,7 +670,7 @@ export default function ArticleReaderView({
               <button
                 type="button"
                 onClick={() => setViewMode('reader')}
-                className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium cursor-pointer"
                 style={
                   viewMode === 'reader'
                     ? {
@@ -656,7 +686,7 @@ export default function ArticleReaderView({
               <button
                 type="button"
                 onClick={() => setViewMode('raw')}
-                className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium cursor-pointer"
                 style={
                   viewMode === 'raw'
                     ? {
@@ -671,6 +701,64 @@ export default function ArticleReaderView({
               </button>
             </div>
 
+            <VerifiedFactBadge
+              score={summary?.factScore ?? article.scores?.credibility}
+              breakdown={
+                summary?.factBreakdown ||
+                'Source credibility & citation verification'
+              }
+              enabled={hallucinationEnabled}
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={handleToggleSummary}
+              disabled={loadingSummary}
+              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--accent-primary)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              {loadingSummary ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              Easy Summary
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleCleanMd}
+              disabled={loadingCleanMd || loading}
+              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
+              style={
+                cleanMdActive
+                  ? {
+                      backgroundColor: 'var(--accent-primary)',
+                      borderColor: 'var(--accent-primary)',
+                      color: 'var(--accent-primary-fg)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }
+              }
+              title="Structure into clean Markdown with TL;DR & bullets"
+            >
+              {loadingCleanMd ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="h-3.5 w-3.5" />
+              )}
+              Clean MD
+            </button>
+
             <button
               type="button"
               onClick={handleCopyMarkdown}
@@ -680,7 +768,6 @@ export default function ArticleReaderView({
                 borderColor: 'var(--border-subtle)',
                 color: 'var(--text-primary)',
               }}
-              title="Copy Markdown with YAML header"
             >
               {copiedMd ? (
                 <>
@@ -704,29 +791,10 @@ export default function ArticleReaderView({
                 borderColor: 'var(--border-subtle)',
                 color: 'var(--text-primary)',
               }}
-              title="Download .md file"
+              title="Download .md"
             >
               <Download className="h-3.5 w-3.5" />
               .md
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleSummary}
-              disabled={loadingSummary}
-              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer"
-              style={{
-                backgroundColor: 'var(--accent-soft)',
-                borderColor: 'var(--accent-primary)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              {loadingSummary ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5" />
-              )}
-              Easy Summary
             </button>
 
             {onToggleBookmark && (
@@ -737,12 +805,12 @@ export default function ArticleReaderView({
                     id: article.id || article.url,
                     title: displayTitle,
                     url: article.url,
-                    source: article.publisher || article.source || 'Article',
+                    source: displayPublisher,
                     publishedAt: article.publishedAt,
                     timestamp: article.timestamp || Date.now(),
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer"
                 style={{
                   backgroundColor: isBookmarked
                     ? 'var(--accent-soft)'
@@ -762,7 +830,7 @@ export default function ArticleReaderView({
               href={article.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
               style={{
                 backgroundColor: 'var(--accent-primary)',
                 color: 'var(--accent-primary-fg)',
@@ -780,7 +848,7 @@ export default function ArticleReaderView({
           onScroll={handleScroll}
           className="flex-1 overflow-y-auto drawer-scroll-contain"
         >
-          <article className="max-w-[68ch] mx-auto px-4 sm:px-6 py-8">
+          <article className="max-w-[70ch] mx-auto px-4 sm:px-6 py-8">
             {summary && (
               <div className="mb-6">
                 <EasySummaryBox
@@ -792,7 +860,7 @@ export default function ArticleReaderView({
               </div>
             )}
 
-            {/* Editorial Article Header */}
+            {/* Deduplicated Editorial Article Header */}
             <header className="space-y-3 border-b border-[var(--border-subtle)] pb-5 mb-6">
               <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
                 {displayCategory && (
@@ -806,39 +874,24 @@ export default function ArticleReaderView({
                     {displayCategory}
                   </span>
                 )}
-                <span className="font-medium text-[var(--text-primary)]">
-                  {article.publisher || article.source || 'Publisher'}
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
+                  {metaParts.join(' • ')}
                 </span>
-                {displayDate && (
-                  <span className="inline-flex items-center gap-1">
-                    <span>&middot;</span>
-                    <Calendar className="h-3 w-3" />
-                    {formatPublishedDate(displayDate, article.timestamp)}
-                  </span>
-                )}
-                {readingTimeMinutes && (
-                  <span className="inline-flex items-center gap-1 tabular-nums">
-                    <span>&middot;</span>
-                    <Clock className="h-3 w-3" />
-                    {readingTimeMinutes} min read
-                  </span>
-                )}
               </div>
 
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight leading-snug text-[var(--text-primary)]">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight leading-tight text-[var(--text-primary)]">
                 {displayTitle}
               </h1>
 
               {displayByline && (
-                <div className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                  <User className="h-3.5 w-3.5" />
-                  <span>By {displayByline}</span>
-                </div>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  By {displayByline}
+                </p>
               )}
             </header>
 
             {viewMode === 'raw' ? (
-              <pre className="rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] p-4 overflow-x-auto font-mono text-xs leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap">
+              <pre className="rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] p-4 overflow-x-auto font-mono text-xs leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words">
                 {exportableMarkdown}
               </pre>
             ) : (
@@ -856,20 +909,20 @@ export default function ArticleReaderView({
                   <div className="space-y-4 py-6">
                     <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Extracting clean Markdown article...</span>
+                      <span>Extracting structured Markdown article...</span>
                     </div>
                     <div className="h-4 bg-[var(--bg-surface-elevated)] rounded animate-pulse w-full" />
                     <div className="h-4 bg-[var(--bg-surface-elevated)] rounded animate-pulse w-11/12" />
                     <div className="h-4 bg-[var(--bg-surface-elevated)] rounded animate-pulse w-4/5" />
                     <div className="h-48 bg-[var(--bg-surface-elevated)] rounded-xl animate-pulse w-full" />
                   </div>
-                ) : extracted?.markdown ? (
+                ) : renderedMarkdown ? (
                   <div>
                     <ReactMarkdown
                       remarkPlugins={[remarkGfm]}
                       components={markdownComponents}
                     >
-                      {extracted.markdown}
+                      {renderedMarkdown}
                     </ReactMarkdown>
                   </div>
                 ) : (
@@ -889,7 +942,7 @@ export default function ArticleReaderView({
                     </div>
 
                     {excerptFallback && (
-                      <p className="text-[16px] text-[var(--text-primary)]/90 leading-[1.75] border-t border-[var(--border-subtle)] pt-3">
+                      <p className="text-[16.5px] text-[var(--text-primary)]/90 leading-[1.78] border-t border-[var(--border-subtle)] pt-3">
                         {excerptFallback}
                       </p>
                     )}
