@@ -8,6 +8,10 @@ import {
   buildLocalWeeklySummary,
 } from '../../utils/radarGrouping.js';
 import { formatLocalCleanMarkdown } from '../../utils/cleanMarkdownFormatter.js';
+import {
+  extractH2Headings,
+  formatRuleBasedMarkdown,
+} from '../articleMarkdownFormatter.js';
 
 describe('Article Reader Extractor & SSRF Guard', () => {
   it('blocks private IPs, localhost, and non-HTTPS URLs', () => {
@@ -135,6 +139,33 @@ describe('Article Reader Extractor & SSRF Guard', () => {
     const cleaned = formatLocalCleanMarkdown(res.article.markdown, 'Hetzner');
     expect(cleaned).toContain('> **TL;DR:**');
     expect(cleaned).toContain('- **GDPR-compliant:**');
+  });
+
+  it('formats rule-based Markdown with Quick Summary, bold lead-ins, and extracts H2 TOC headings', () => {
+    const raw = `
+Subscribe to our newsletter
+
+## Architecture
+
+Latency: Sub-50ms inference at the edge.
+
+## Benchmarks
+
+## Bottom Line
+
+Production deployments cut token cost by 40 percent.
+    `;
+    const formatted = formatRuleBasedMarkdown(raw, 'Edge Inference');
+    expect(formatted).toContain('> **Quick Summary:**');
+    expect(formatted).toContain('**Latency:** Sub-50ms inference at the edge.');
+    expect(formatted).not.toContain('Subscribe to our newsletter');
+
+    const toc = extractH2Headings(formatted);
+    expect(toc.map((h) => h.text)).toEqual([
+      'Architecture',
+      'Benchmarks',
+      'Bottom Line',
+    ]);
   });
 
   it('returns ok: false when Cloudflare bot wall or empty body is detected', () => {
