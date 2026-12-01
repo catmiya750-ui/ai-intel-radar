@@ -11,7 +11,13 @@ export default function TopBar({
   onOpenSettings,
 }) {
   return (
-    <header className="sticky top-0 z-30 h-16 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800 px-4 sm:px-6 flex items-center justify-between gap-3">
+    <header
+      className="sticky top-0 z-30 h-16 backdrop-blur-md border-b px-4 sm:px-6 flex items-center justify-between gap-3"
+      style={{
+        backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 90%, transparent)',
+        borderColor: 'var(--border-subtle)',
+      }}
+    >
       {/* Left: Mobile Menu Trigger + Global Search + Command Palette Jump */}
       <div className="flex items-center gap-2.5 flex-1 min-w-0 max-w-2xl">
         <button
@@ -83,7 +89,11 @@ export default function TopBar({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="inline-flex items-center gap-2 rounded-lg bg-zinc-100 hover:bg-white px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+          style={{
+            backgroundColor: 'var(--accent-primary)',
+            color: 'var(--accent-primary-fg)',
+          }}
         >
           <Settings className="h-3.5 w-3.5" />
           <span>Settings</span>

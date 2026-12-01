@@ -1,11 +1,27 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="linear-zinc" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI &amp; Tech Intel Radar</title>
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('ai_tech_intel_radar_settings_v1');
+          var parsed = raw ? JSON.parse(raw) : null;
+          var theme = parsed && parsed.uiPreferences && parsed.uiPreferences.theme;
+          var valid = ['linear-zinc', 'obsidian-amber', 'editorial-paper', 'midnight-bento', 'swiss-mono'];
+          var resolved = valid.indexOf(theme) !== -1 ? theme : 'linear-zinc';
+          var isLight = resolved === 'editorial-paper' || resolved === 'swiss-mono';
+          var root = document.documentElement;
+          root.setAttribute('data-theme', resolved);
+          root.classList.toggle('dark', !isLight);
+          root.style.colorScheme = isLight ? 'light' : 'dark';
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

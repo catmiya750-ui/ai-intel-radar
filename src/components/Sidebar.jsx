@@ -14,7 +14,14 @@ export default function Sidebar({
     AI_PROVIDERS.find((p) => p.id === aiProvider) || AI_PROVIDERS[0];
 
   const navContent = (
-    <div className="flex h-full flex-col bg-zinc-950 border-r border-zinc-800">
+    <div
+      className="flex h-full flex-col border-r"
+      style={{
+        backgroundColor: 'var(--bg-sidebar)',
+        borderColor: 'var(--border-subtle)',
+        color: 'var(--text-primary)',
+      }}
+    >
       {/* Brand Header (Calm, no blinking dots) */}
       <div className="flex items-center justify-between px-5 h-16 border-b border-zinc-800 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">

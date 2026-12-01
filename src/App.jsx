@@ -16,6 +16,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { getAllArticles, getAllSyncCheckpoints } from './services/articlesDB';
 import { runDiscoverySync } from './services/articleSyncManager';
 import { loadSettings, saveSettings } from './utils/settingsStorage';
+import { applyThemeToDocument } from './constants/themes';
 import {
   fetchAllIntelData,
   loadBookmarks,
@@ -135,6 +136,7 @@ export default function App() {
 
   useEffect(() => {
     saveSettings(settings);
+    applyThemeToDocument(settings?.uiPreferences?.theme);
   }, [settings]);
 
   useEffect(() => {
@@ -512,7 +514,13 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex">
+    <div
+      className="min-h-screen flex"
+      style={{
+        backgroundColor: 'var(--bg-canvas)',
+        color: 'var(--text-primary)',
+      }}
+    >
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}

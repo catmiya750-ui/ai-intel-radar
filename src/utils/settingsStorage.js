@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '../constants/settings';
+import { DEFAULT_THEME_ID, VALID_THEME_IDS } from '../constants/themes';
 
 export function loadSettings() {
   try {
@@ -64,6 +65,9 @@ export function mergeWithDefaults(candidate) {
         candidate.uiPreferences?.summaryStyle === 'technical'
           ? 'technical'
           : 'simple',
+      theme: VALID_THEME_IDS.includes(candidate.uiPreferences?.theme)
+        ? candidate.uiPreferences.theme
+        : DEFAULT_THEME_ID,
     },
     hallucinationOptimizer: {
       enabled:

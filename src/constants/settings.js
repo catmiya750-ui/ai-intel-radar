@@ -145,6 +145,7 @@ export const DEFAULT_SETTINGS = {
   uiPreferences: {
     autoCollapseLongTweets: true,
     summaryStyle: 'simple',
+    theme: 'linear-zinc',
   },
   hallucinationOptimizer: {
     enabled: true,
