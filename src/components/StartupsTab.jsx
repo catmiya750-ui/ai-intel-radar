@@ -99,8 +99,13 @@ export default function StartupsTab({
   onSaveCustomStartup,
   onAddCustomPortal,
   onOpenSettings,
+  defaultSubView = 'directory',
+  userSkills = [],
+  targetProfile = {},
+  onJobsSynced,
+  onAddMissingSkill,
 }) {
-  const [subView, setSubView] = useState('directory'); // 'directory' | 'jobs'
+  const [subView, setSubView] = useState(defaultSubView); // 'directory' | 'jobs'
   const [regionFilter, setRegionFilter] = useState('All');
   const [londonOnly, setLondonOnly] = useState(false);
   const [stageFilter, setStageFilter] = useState('All Stages');
@@ -335,6 +340,10 @@ export default function StartupsTab({
           onAddCustomPortal={onAddCustomPortal}
           bookmarkedUrls={bookmarkedUrls}
           onToggleBookmark={onToggleBookmark}
+          userSkills={userSkills}
+          targetProfile={targetProfile}
+          onJobsSynced={onJobsSynced}
+          onAddMissingSkill={onAddMissingSkill}
         />
       ) : (
         <>

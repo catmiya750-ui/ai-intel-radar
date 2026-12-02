@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nous (AI &amp; Career Intelligence) — Complete Product &amp; Architecture Report</title>
+    <style>
+      :root {
+        --bg: #ffffff;
+        --surface: #f8fafc;
+        --border: #e2e8f0;
+        --text: #0f172a;
+        --muted: #475569;
+        --accent: #0891b2;
+        --accent-soft: #ecfeff;
+        --code-bg: #0f172a;
+        --code-text: #e2e8f0;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 0;
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color: var(--text);
+        background: var(--bg);
+        line-height: 1.65;
+        font-size: 14px;
+      }
+      .page-wrap {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 36px 40px 64px;
+      }
+      .cover {
+        border: 1px solid var(--border);
+        border-top: 5px solid var(--accent);
+        border-radius: 12px;
+        padding: 32px;
+        background: linear-gradient(135deg, #f8fafc 0%, #ecfeff 100%);
+        margin-bottom: 28px;
+        break-inside: avoid;
+      }
+      .cover-badge {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--accent);
+        background: #ffffff;
+        border: 1px solid #bae6fd;
+        padding: 4px 10px;
+        border-radius: 9999px;
+        margin-bottom: 12px;
+      }
+      .cover h1 {
+        margin: 0 0 8px;
+        font-size: 28px;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+      }
+      .cover p {
+        margin: 0 0 18px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .meta-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .meta-card {
+        background: #ffffff;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
+      .meta-card .label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        font-weight: 600;
+      }
+      .meta-card .val {
+        font-size: 13px;
+        font-weight: 700;
+        margin-top: 2px;
+      }
+      .toc {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 18px 22px;
+        margin-bottom: 30px;
+        break-inside: avoid;
+      }
+      .toc h2 {
+        margin: 0 0 10px;
+        font-size: 15px;
+        border: none;
+        padding: 0;
+      }
+      .toc ol {
+        margin: 0;
+        padding-left: 20px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px 24px;
+      }
+      .toc a {
+        color: var(--accent);
+        text-decoration: none;
+        font-weight: 500;
+        font-size: 13px;
+      }
+      h2 {
+        font-size: 20px;
+        margin: 34px 0 12px;
+        padding-bottom: 6px;
+        border-bottom: 2px solid var(--border);
+        letter-spacing: -0.01em;
+        break-after: avoid;
+      }
+      h3 {
+        font-size: 16px;
+        margin: 22px 0 8px;
+        color: #0f172a;
+        break-after: avoid;
+      }
+      p {
+        margin: 0 0 10px;
+      }
+      ul, ol {
+        margin: 6px 0 14px;
+        padding-left: 22px;
+      }
+      li {
+        margin-bottom: 4px;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        background: #f1f5f9;
+        border: 1px solid #e2e8f0;
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+      pre {
+        background: var(--code-bg);
+        color: var(--code-text);
+        padding: 14px 16px;
+        border-radius: 8px;
+        overflow-x: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 11.5px;
+        line-height: 1.5;
+        margin: 12px 0 16px;
+        break-inside: avoid;
+      }
+      pre code {
+        background: transparent;
+        border: none;
+        padding: 0;
+        color: inherit;
+        font-size: inherit;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 12px 0 20px;
+        font-size: 12.5px;
+        break-inside: avoid;
+      }
+      th, td {
+        border: 1px solid var(--border);
+        padding: 8px 10px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: var(--surface);
+        font-weight: 700;
+        color: var(--text);
+      }
+      tr:nth-child(even) td {
+        background: #fcfcfd;
+      }
+      .module-card {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 14px 18px;
+        margin: 14px 0;
+        background: #ffffff;
+        break-inside: avoid;
+      }
+      .module-card h3 {
+        margin-top: 0;
+        color: var(--accent);
+      }
+      .section-break {
+        page-break-before: always;
+      }
+      @page {
+        size: A4;
+        margin: 14mm 14mm 16mm;
+      }
+      @media print {
+        body {
+          font-size: 12px;
+        }
+        .page-wrap {
+          max-width: none;
+          padding: 0;
+        }
+        .cover, .toc, .module-card, table, pre {
+          break-inside: avoid;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page-wrap">
+      <header class="cover">
+        <div class="cover-badge">Product &amp; Architecture Blueprint</div>
+        <h1>Nous — AI &amp; Career Intelligence</h1>
+        <p>Complete engineering, runtime lifecycle, Cloudflare Worker edge security, storage schema, and interactive action specification.</p>
+        <div class="meta-grid">
+          <div class="meta-card">
+            <div class="label">Product Name</div>
+            <div class="val">Nous</div>
+          </div>
+          <div class="meta-card">
+            <div class="label">Frontend Stack</div>
+            <div class="val">React 19 · Vite 8 · TW4</div>
+          </div>
+          <div class="meta-card">
+            <div class="label">Edge &amp; Storage</div>
+            <div class="val">CF Workers · IndexedDB</div>
+          </div>
+          <div class="meta-card">
+            <div class="label">Operating Cost</div>
+            <div class="val">$0 Recurring API</div>
+          </div>
+        </div>
+      </header>
+
+      <nav class="toc">
+        <h2>Table of Contents</h2>
+        <ol>
+          <li><a href="#s1">1. Product Vision &amp; System Architecture</a></li>
+          <li><a href="#s2">2. Execution &amp; Workflow Lifecycle</a></li>
+          <li><a href="#s3">3. UI Architecture &amp; Design System</a></li>
+          <li><a href="#s4">4. Feature-by-Feature Engineering (8 Modules)</a></li>
+          <li><a href="#s5">5. Cloudflare Worker Edge Proxy &amp; Security</a></li>
+          <li><a href="#s6">6. Data Storage Schemas (IndexedDB &amp; localStorage)</a></li>
+          <li><a href="#s7">7. Complete Interactive Button &amp; Action Matrix</a></li>
+        </ol>
+      </nav>
+
+      <section id="s1">
+        <h2>Section 1: Product Vision &amp; High-Level System Architecture</h2>
+        <p><strong>Nous (AI &amp; Career Intelligence)</strong> is a local-first, $0-recurring-cost intelligence platform combining real-time AI/tech news discovery, research paper tracking, founder X/Twitter signal monitoring, live ATS job aggregation, layoff radar, and an in-app Markdown article reader.</p>
+        <ul>
+          <li><strong>$0-Recurring-Cost Philosophy:</strong> All 7 Discovery adapters, ATS job scrapers, deterministic Radar/Weekly analysis, rule-based Easy Summaries, and GFM Markdown extraction run without paid subscriptions.</li>
+          <li><strong>Optional BYOK Free-Tier AI:</strong> Supports Google AI Studio (<code>gemini-3.8-flash</code>, <code>gemini-3.5-flash-lite</code>), Groq (<code>llama-3.3-70b-versatile</code>, <code>llama-3.1-8b-instant</code>, <code>qwen-qwq-32b</code>, <code>gemma2-9b-it</code>), and OpenRouter (<code>openrouter/free</code> or manual <code>:free</code> model IDs) grounded via <code>STRICT_FACTUAL_CONTRACT</code> (<code>temperature: 0.1</code>).</li>
+          <li><strong>Privacy-First Local Storage:</strong> Zero backend database; all user keys, bookmarks, caches, and up to 5,000 articles stay in browser <code>IndexedDB</code>, <code>localStorage</code>, and <code>sessionStorage</code>.</li>
+        </ul>
+        <pre><code>UPSTREAM SOURCES (HN, Algolia, Google/Bing RSS, GDELT, DEV.to, arXiv, Official RSS, ATS APIs, Bright Data/Weir)
+        │
+        ▼
+CLOUDFLARE WORKER EDGE PROXIES (worker/index.js &amp; vite.config.js)
+  ├── POST /api/articles-proxy  (HTTPS allowlist, 8s/18s timeout, ETag/304, Bing RSS backup)
+  ├── POST /api/article-reader  (Public HTTPS only, 8s timeout, HTML -&gt; GFM Markdown)
+  ├── POST /api/jobs-proxy      (Greenhouse, Lever, SmartRecruiters, Ashby, Workday)
+  └── POST /api/x-proxy         (Bright Data &amp; Weir allowlist)
+        │
+        ▼
+CLIENT ENGINE &amp; STORAGE (IndexedDB: ai_tech_intel_articles_db + localStorage/sessionStorage)
+  ├── articleDeduplicator.js (Canonical URL + 48h Jaccard/Dice &gt;= 0.78 story clustering)
+  ├── articleRanker.js       (5-factor 0-100 Trending Score + publisher dampening)
+  └── factVerifier.js        (&gt;=90% green VerifiedFactBadge)
+        │
+        ▼
+REACT 19 UI (8 Sidebar Tabs + 5 CSS-Variable Themes + CommandPalette + ArticleReaderView)</code></pre>
+      </section>
+
+      <section id="s2">
+        <h2>Section 2: Application Execution &amp; Workflow Order</h2>
+        <ol>
+          <li><strong>Boot &amp; Zero-FOUC Theme Hydration:</strong> Synchronous inline <code>&lt;script&gt;</code> in <code>index.html</code> reads <code>ai_tech_intel_radar_settings_v1</code> and applies <code>data-theme</code>, <code>.dark</code>, and <code>colorScheme</code> before React mounts inside root <code>ErrorBoundary</code> (<code>src/main.jsx</code>).</li>
+          <li><strong>Cache-First Hydration (&lt;50ms):</strong> <code>App.jsx</code> loads <code>settings</code>, <code>uiPreferences</code>, <code>intelData</code>, <code>hiringData</code>, <code>radarReport</code>, <code>bookmarks</code>, and <code>xRuntime</code> synchronously from <code>localStorage</code>, while <code>useEffect</code> loads cached articles and checkpoints from IndexedDB (<code>getAllArticles()</code>, <code>getAllSyncCheckpoints()</code>).</li>
+          <li><strong>Staggered Background Sync (<code>articleSyncManager.js</code>):</strong> Runs due sources with bounded concurrency of 3 (HN 10m, Algolia/Google News/GDELT 15m, DEV.to/Official RSS 30m, arXiv 60m) and exponential backoff with jitter (<code>60s * 2^min(err-1, 5) + jitter</code>).</li>
+          <li><strong>Normalization &amp; Story Clustering (<code>articleDeduplicator.js</code>):</strong> Strips tracking params (<code>utm_*</code>, <code>fbclid</code>, <code>gclid</code>, <code>ref</code>), merges exact canonical URLs, and clusters titles with <code>max(Jaccard, Dice) &gt;= 0.78</code> within 48h.</li>
+          <li><strong>5-Factor Ranking (<code>articleRanker.js</code>):</strong> <code>Trending = Relevance*0.30 + Freshness*0.25 + Popularity*0.20 + Credibility*0.15 + Corroboration*0.10</code> (missing popularity uses neutral <code>50</code>; exponential time decay; publisher dampening).</li>
+          <li><strong>On-Demand AI &amp; Reader:</strong> <code>ArticleReaderView</code> extracts GFM Markdown, runs 0ms deterministic rules (<code>formatRuleBasedMarkdown</code>), and optionally calls <code>formatArticleWithFreeLlm</code> in the background.</li>
+        </ol>
+      </section>
+
+      <section id="s3" class="section-break">
+        <h2>Section 3: UI Architecture, Navigation &amp; Design System</h2>
+        <table>
+          <thead>
+            <tr><th>Theme ID</th><th>Name</th><th>Canvas / Surface</th><th>Primary / Secondary</th><th>Radius &amp; Traits</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>linear-zinc</code></td><td>Linear Zinc Dark</td><td><code>#09090b</code> / <code>#121216</code></td><td><code>#06b6d4</code> / <code>#8b5cf6</code></td><td><code>12px</code> · Default dark</td></tr>
+            <tr><td><code>obsidian-amber</code></td><td>Obsidian &amp; Amber</td><td><code>#050505</code> / <code>#0f0f12</code></td><td><code>#f59e0b</code> / <code>#10b981</code></td><td><code>4px</code> · Monospace <code>.tabular-nums</code></td></tr>
+            <tr><td><code>editorial-paper</code></td><td>Warm Editorial Paper</td><td><code>#f7f6f2</code> / <code>#ffffff</code></td><td><code>#15803d</code> / <code>#c2410c</code></td><td><code>10px</code> · Light mode</td></tr>
+            <tr><td><code>midnight-bento</code></td><td>Midnight Navy Bento</td><td><code>#0b1120</code> / <code>#151e32</code></td><td><code>#2dd4bf</code> / <code>#fb7185</code></td><td><code>16px</code> · Rounded slate</td></tr>
+            <tr><td><code>swiss-mono</code></td><td>Swiss Monochrome</td><td><code>#f4f4f5</code> / <code>#ffffff</code></td><td><code>#2563eb</code> / <code>#09090b</code></td><td><code>6px</code> · <code>1.5px</code> borders, no shadow</td></tr>
+          </tbody>
+        </table>
+        <p><strong>3-Layer UI Hierarchy:</strong> Global <code>Sidebar</code> + <code>TopBar</code> (<code>Ctrl+K</code>) → KPI strips &amp; sticky filter bars → Feed cards (<code>.deferred-card</code>), <code>EntityDrawer</code> (70vw), and <code>ArticleReaderView</code> (82vw).</p>
+      </section>
+
+      <section id="s4">
+        <h2>Section 4: Deep-Dive Feature-by-Feature Engineering Breakdown</h2>
+        <div class="module-card">
+          <h3>1. Daily Career Radar (<code>DailyRadarTab.jsx</code>, <code>radarGrouping.js</code>, <code>aiAnalyzer.js</code>)</h3>
+          <p><strong>How It Works:</strong> Toggles <code>Today / Live</code> vs <code>Past 1 Week Report</code> (<code>filterLast7DaysArticles</code>), renders 4 KPIs, 3 executive cards, Recharts <code>BarChart</code>, Top 5 Most-Discussed Stories, and <strong>Explore Articles</strong> grouped into 7 subject categories. Clicking any story opens <code>ArticleReaderView</code>. Local fallback works with $0 API cost; AI Weekly Brief caches 24h in <code>ai_tech_intel_weekly_brief_v1</code>.</p>
+        </div>
+        <div class="module-card">
+          <h3>2. Discovery Engine (<code>DiscoveryTab.jsx</code>, <code>articleAdapters/*</code>, <code>articlesDB.js</code>)</h3>
+          <p><strong>How It Works:</strong> 7 isolated adapters (HN API, HN Algolia, Google News + Bing RSS failover, GDELT Doc 2.0 with 6h retry, DEV.to, arXiv, Official Publisher RSS) ingest into IndexedDB (<code>ai_tech_intel_articles_db</code>). Features 6 KPIs, 7 sub-tabs, sticky filters, 25/page pagination, story clusters (<code>Related Coverage</code>), and <code>DiscoverySettingsPanel</code>.</p>
+        </div>
+        <div class="module-card">
+          <h3>3. In-App Markdown Article Reader (<code>ArticleReaderView.jsx</code>, <code>articleMarkdownFormatter.js</code>, <code>worker/articleExtractor.js</code>)</h3>
+          <p><strong>How It Works:</strong> Calls <code>POST /api/article-reader</code> to extract clean GFM Markdown, caches in <code>sessionStorage</code>, applies 0ms rule formatting + background free LLM beautification (<code>formatted_articles_md_v1</code>), filters junk/small images via <code>&lt;SmartArticleImage /&gt;</code> (<code>&gt;=320x160</code> + optional 24h Pexels fallback), and supports <code>[ Formatted | Original | Raw .md ]</code>, TOC jump pills, <code>Copy .md</code>, and <code>Download .md</code> (<code>*Curated via Nous*</code>). Paywalled sites fall back to RSS/HN excerpt + Easy Summary.</p>
+        </div>
+        <div class="module-card">
+          <h3>4. AI Labs &amp; Big Tech (<code>AiLabsTab.jsx</code>, <code>aiLabsDirectory.js</code>) &amp; 5. Research &amp; Papers (<code>ResearchPapersTab.jsx</code>)</h3>
+          <p><strong>How It Works:</strong> Country-wise AI Labs directory (US, India, China, UK, Japan, South Korea) with <code>EntityDrawer</code> inspection, paired with arXiv + Hugging Face Daily Papers and <code>&lt;EasySummaryBox /&gt;</code> plain-English breakdowns.</p>
+        </div>
+        <div class="module-card">
+          <h3>6. Founders &amp; Socials (<code>FoundersSocialsTab.jsx</code>, <code>xProviderManager.js</code>)</h3>
+          <p><strong>How It Works:</strong> Tracks 50 AI leaders with Dual X-API failover (<strong>Bright Data → Weir</strong>) via <code>/api/x-proxy</code>, 5-hour sync pacing, monthly reset on the 1st, delta fetching (<code>latestCycleId</code>), and auto-collapse for tweets &gt;240 chars.</p>
+        </div>
+        <div class="module-card">
+          <h3>7. Startups &amp; Live MNC/Startup Jobs (<code>StartupsTab.jsx</code>, <code>LiveJobsView.jsx</code>, <code>jobsFetcher.js</code>, <code>portalUrlParser.js</code>)</h3>
+          <p><strong>How It Works:</strong> Global startups directory (6 hubs) + Live Jobs across 35+ companies (Indian Tech &amp; Startups, Global Big Tech MNCs, Indian IT MNCs, Global AI Startups) via Greenhouse, Lever, Ashby, SmartRecruiters, and Workday adapters. Extracts City, Work Mode, and Experience; supports Custom Role Pills and <code>Paste Career URL</code> auto-detection; caches 6h in <code>jobs_cache_v2</code>.</p>
+        </div>
+        <div class="module-card">
+          <h3>8. Layoffs &amp; Hiring Radar + Bookmarks + Hallucination Optimizer (<code>LayoffsHiringTab.jsx</code>, <code>factVerifier.js</code>)</h3>
+          <p><strong>How It Works:</strong> Tracks ATS open roles, HN <em>Who is hiring?</em> skills, weekly snapshots, and layoff RSS feeds. <code>FactVerifier</code> enforces <code>STRICT_FACTUAL_CONTRACT</code> (<code>temperature: 0.1</code> + verbatim <code>citedSpans</code>) and renders the green <code>&gt;=90%</code> <code>&lt;VerifiedFactBadge /&gt;</code>.</p>
+        </div>
+      </section>
+
+      <section id="s5" class="section-break">
+        <h2>Section 5: Cloudflare Worker Edge Proxy &amp; Security Reference</h2>
+        <table>
+          <thead>
+            <tr><th>Route</th><th>Methods</th><th>Timeout</th><th>Allowlist &amp; Security Controls</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>/api/articles-proxy</code></td><td><code>POST, OPTIONS</code></td><td>8s / 18s GDELT</td><td>Verified domains + <code>www.bing.com/news/search?format=rss</code> + <code>allowCustomRss</code> (GET); ETag/304</td></tr>
+            <tr><td><code>/api/article-reader</code></td><td><code>POST, OPTIONS</code></td><td>8s</td><td>Public <code>https://</code> only (<code>isAllowedReaderUrl</code>); XSS &amp; noise stripped; GFM Markdown output</td></tr>
+            <tr><td><code>/api/jobs-proxy</code></td><td><code>POST, OPTIONS</code></td><td>Worker default</td><td><code>boards-api.greenhouse.io</code>, <code>api.lever.co</code>, <code>api.smartrecruiters.com</code>, <code>api.ashbyhq.com</code>, <code>*.myworkdayjobs.com</code></td></tr>
+            <tr><td><code>/api/x-proxy</code></td><td><code>POST, OPTIONS</code></td><td>Worker default</td><td><code>https://api.brightdata.com/</code>, <code>https://api.weirapp.io/</code></td></tr>
+          </tbody>
+        </table>
+        <p><strong>SSRF Guard (<code>isPrivateOrBlockedHost</code>):</strong> Blocks <code>http:</code>, <code>file:</code>, <code>localhost</code>, <code>.local</code>, <code>.internal</code>, and all raw IPv4/IPv6 literals with <strong>HTTP 403</strong>.</p>
+      </section>
+
+      <section id="s6">
+        <h2>Section 6: Data Storage Schemas (IndexedDB &amp; localStorage)</h2>
+        <p><strong>IndexedDB (<code>ai_tech_intel_articles_db</code> v1):</strong> Stores <code>articles</code> (unique <code>canonicalUrl</code>, <code>publishedAt</code>, <code>trendingScore</code>, <code>discoverySource</code>, multi-entry <code>categories</code>; 30d / 5,000-article cap) and <code>syncCheckpoints</code>.</p>
+        <table>
+          <thead>
+            <tr><th>Storage</th><th>Key</th><th>Purpose</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>localStorage</code></td><td><code>ai_tech_intel_radar_settings_v1</code></td><td>Master settings, AI/X/Pexels keys, RSS feeds, themes, Discovery config</td></tr>
+            <tr><td><code>localStorage</code></td><td><code>ai_tech_intel_ui_prefs_v1</code></td><td>Density preference (<code>cards</code> | <code>compact</code>)</td></tr>
+            <tr><td><code>localStorage</code></td><td><code>ai_tech_intel_radar_cache_v1</code></td><td>Cached AI Labs, Research Papers, and Builder Socials</td></tr>
+            <tr><td><code>localStorage</code></td><td><code>ai_tech_intel_radar_bookmarks_v1</code></td><td>Unified Saved / Bookmarks array</td></tr>
+            <tr><td><code>localStorage</code></td><td><code>ai_tech_intel_radar_report_v1</code></td><td>Cached Daily Career Radar report</td></tr>
+            <tr><td><code>localStorage</code></td><td><code>ai_tech_intel_weekly_brief_v1</code></td><td>24h cached Past 1 Week AI Brief</td></tr>
+            <tr><td><code>localStorage</code></td><td><code>ai_tech_intel_hiring_cache_v1</code> / <code>snapshots_v1</code> / <code>monthly_report_v1</code></td><td>Hiring Radar boards, weekly snapshots, Monthly Market Report</td></tr>
+            <tr><td><code>localStorage</code></td><td><code>ai_tech_intel_x_runtime_v1</code></td><td>Dual X-API monthly/daily usage, sticky failover, 5h timer, tweets</td></tr>
+            <tr><td><code>localStorage</code></td><td><code>jobs_cache_v2</code> / <code>ai_tech_intel_custom_roles_v1</code></td><td>6h Live Jobs cache &amp; custom role pills</td></tr>
+            <tr><td><code>localStorage</code></td><td><code>easy_summaries_cache</code> / <code>formatted_articles_md_v1</code> / <code>clean_markdown_cache_v1</code></td><td>Permanent Easy Summary &amp; formatted Markdown caches</td></tr>
+            <tr><td><code>localStorage</code></td><td><code>article_reader_pexels_cache_v1</code></td><td>24h Pexels lead image fallback cache</td></tr>
+            <tr><td><code>sessionStorage</code></td><td><code>article_reader_md_cache_v2</code></td><td>Extracted Markdown articles (max 40 entries per session)</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="s7">
+        <h2>Section 7: Complete Interactive Button &amp; Action Matrix</h2>
+        <table>
+          <thead>
+            <tr><th>Surface</th><th>Button / Control</th><th>Handler</th><th>Triggered Action</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Sidebar</td><td>8 Tab Links / <code>Configure Sources &amp; AI</code></td><td><code>onSelectTab</code> / <code>onOpenSettings</code></td><td>Switches active view or opens SettingsModal</td></tr>
+            <tr><td>TopBar</td><td>Filter Input / <code>⌘K</code> / <code>Refresh Data</code> / <code>Settings</code></td><td><code>TopBar</code> callbacks</td><td>Filters view, opens CommandPalette, syncs feeds/hiring, opens Settings</td></tr>
+            <tr><td>Daily Radar</td><td><code>Today / Live</code> \| <code>Past 1 Week Report</code></td><td><code>setRadarMode</code></td><td>Toggles live vs 7-day summary, chart, and Explore Articles</td></tr>
+            <tr><td>Daily Radar</td><td><code>Generate Fresh Radar</code> / <code>Generate AI Weekly Brief</code> / Story Cards</td><td><code>handleGenerateFreshRadar</code> / <code>onOpenArticle</code></td><td>Synthesizes report or opens In-App Article Reader</td></tr>
+            <tr><td>Discovery</td><td><code>Sync All Sources</code> / 7 Sub-Tabs / Filters / <code>Related Coverage</code></td><td><code>triggerDiscoverySync</code> / <code>toggleCluster</code></td><td>Runs adapters to IndexedDB, filters/sorts, expands clustered links</td></tr>
+            <tr><td>Article Reader</td><td><code>Back</code> / <code>[Formatted|Original|Raw .md]</code> / <code>Beautify</code> / <code>Copy .md</code> / <code>.md</code></td><td><code>ArticleReaderView</code></td><td>Closes reader, switches view, runs LLM formatter, exports Markdown</td></tr>
+            <tr><td>Founders &amp; Socials</td><td><code>Sync X Now</code> / <code>Read Full Tweet</code> / <code>Easy Summary</code></td><td><code>runXRefresh(true)</code> / <code>generateEasySummary</code></td><td>Executes Bright Data → Weir failover or summarizes tweet</td></tr>
+            <tr><td>Startups &amp; Jobs</td><td><code>Sync Live Jobs</code> / <code>+ Add Role</code> / <code>Paste Career URL</code></td><td><code>syncLiveJobPortals</code> / <code>testAndFetchCustomPortal</code></td><td>Fetches 35+ ATS boards, adds role pill, auto-detects ATS</td></tr>
+            <tr><td>Settings Modal</td><td>5 Theme Cards / <code>Sync Now</code> / <code>Export</code> / <code>Import</code></td><td><code>applyThemeToDocument</code> / <code>exportSettingsJson</code></td><td>Live-switches theme, syncs Discovery, exports <code>nous-settings-backup.json</code></td></tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
+  </body>
+</html>

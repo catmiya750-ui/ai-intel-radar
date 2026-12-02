@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { ARTICLE_SOURCE_DEFINITIONS } from '../services/articleAdapters';
 import { applyPublisherDampening } from '../services/articleRanker';
+import { COPY, TOOLTIPS } from '../constants/copy';
+import InfoTooltip from './InfoTooltip';
 import {
   generateEasySummary,
   loadEasySummaryCache,
@@ -173,10 +175,10 @@ export default function DiscoveryTab({
       dateRange === '24h'
         ? 24 * 3600 * 1000
         : dateRange === '7d'
-        ? 7 * 24 * 3600 * 1000
-        : dateRange === '30d'
-        ? 30 * 24 * 3600 * 1000
-        : null;
+          ? 7 * 24 * 3600 * 1000
+          : dateRange === '30d'
+            ? 30 * 24 * 3600 * 1000
+            : null;
 
     const list = articles.filter((a) => {
       if (subTab === 'trending' && (a.scores?.trending || 0) < 60) return false;
@@ -332,10 +334,10 @@ export default function DiscoveryTab({
           </div>
           <div>
             <h1 className="text-lg font-semibold text-zinc-100">
-              Real-Time Tech &amp; Business Discovery
+              {COPY.exploreNews}
             </h1>
             <p className="text-sm text-zinc-400 mt-0.5 leading-relaxed">
-              100% free multi-source ingestion (HN, Algolia, Google News, GDELT, DEV.to, arXiv, Official RSS) with IndexedDB caching and story clustering.
+              Free real-time tech &amp; business articles from 7 sources, grouped by story.
             </p>
           </div>
         </div>
@@ -345,26 +347,24 @@ export default function DiscoveryTab({
             <button
               type="button"
               onClick={() => onChangeDensity?.('cards')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md cursor-pointer ${
-                density === 'cards'
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md cursor-pointer ${density === 'cards'
                   ? 'bg-zinc-800 text-zinc-100'
                   : 'text-zinc-400 hover:text-zinc-200'
-              }`}
+                }`}
             >
               <LayoutGrid className="h-3.5 w-3.5" />
-              Cards
+              {COPY.densityComfortable}
             </button>
             <button
               type="button"
               onClick={() => onChangeDensity?.('compact')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md cursor-pointer ${
-                density === 'compact'
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md cursor-pointer ${density === 'compact'
                   ? 'bg-zinc-800 text-zinc-100'
                   : 'text-zinc-400 hover:text-zinc-200'
-              }`}
+                }`}
             >
               <List className="h-3.5 w-3.5" />
-              Compact
+              {COPY.densityCompact}
             </button>
           </div>
 
@@ -384,7 +384,7 @@ export default function DiscoveryTab({
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-            {isSyncing ? 'Syncing...' : 'Sync All Sources'}
+            {isSyncing ? 'Updating...' : COPY.updateNow}
           </button>
         </div>
       </div>
@@ -412,9 +412,8 @@ export default function DiscoveryTab({
           >
             <div className="text-[11px] font-medium text-zinc-400">{tile.label}</div>
             <div
-              className={`text-lg font-bold tabular-nums mt-1 ${
-                tile.accent || 'text-zinc-100'
-              }`}
+              className={`text-lg font-bold tabular-nums mt-1 ${tile.accent || 'text-zinc-100'
+                }`}
             >
               {tile.value}
             </div>
@@ -452,11 +451,10 @@ export default function DiscoveryTab({
               setSubTab(t.id);
               setPage(1);
             }}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium border transition-colors shrink-0 cursor-pointer ${
-              subTab === t.id
+            className={`rounded-md px-3 py-1.5 text-xs font-medium border transition-colors shrink-0 cursor-pointer ${subTab === t.id
                 ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
                 : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-            }`}
+              }`}
           >
             {t.label}
           </button>
@@ -644,9 +642,8 @@ export default function DiscoveryTab({
             return (
               <article
                 key={article.id}
-                className={`rounded-xl bg-zinc-900/90 hover:border-zinc-700 border border-zinc-800/80 p-4 flex flex-col justify-between gap-3 transition-colors ${
-                  idx >= 6 ? 'deferred-card' : ''
-                }`}
+                className={`rounded-xl bg-zinc-900/90 hover:border-zinc-700 border border-zinc-800/80 p-4 flex flex-col justify-between gap-3 transition-colors ${idx >= 6 ? 'deferred-card' : ''
+                  }`}
               >
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -656,7 +653,9 @@ export default function DiscoveryTab({
                           article.sourceType
                         )}`}
                       >
-                        {article.sourceType}
+                        {article.sourceType === 'Primary Source'
+                          ? COPY.sourceTypeOfficial
+                          : article.sourceType}
                       </span>
                       <span className="text-[11px] font-medium text-zinc-300">
                         {article.publisher || article.discoverySource}
@@ -669,7 +668,8 @@ export default function DiscoveryTab({
                     <div className="flex items-center gap-1.5">
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md bg-zinc-800 text-zinc-200 border border-zinc-700">
                         <Flame className="h-3 w-3 text-amber-400" />
-                        {article.scores?.trending ?? 0}
+                        {COPY.hotRightNow(article.scores?.trending ?? 0)}
+                        <InfoTooltip text={TOOLTIPS.trendingScore} />
                       </span>
                       {article.sourceType === 'Primary Source' && (
                         <VerifiedFactBadge
@@ -785,7 +785,7 @@ export default function DiscoveryTab({
                         className="inline-flex items-center gap-1 text-zinc-300 hover:text-zinc-100 cursor-pointer"
                       >
                         <Layers className="h-3 w-3" />
-                        Related Coverage ({relatedList.length})
+                        {COPY.sameStoryOtherSources(relatedList.length)}
                         {clusterOpen ? (
                           <ChevronUp className="h-3 w-3" />
                         ) : (
@@ -822,11 +822,10 @@ export default function DiscoveryTab({
                           timestamp: Date.parse(article.publishedAt || '') || Date.now(),
                         })
                       }
-                      className={`rounded-md p-1.5 border cursor-pointer ${
-                        isBookmarked
+                      className={`rounded-md p-1.5 border cursor-pointer ${isBookmarked
                           ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
                           : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                      }`}
+                        }`}
                       aria-label="Bookmark article"
                     >
                       <Bookmark className="h-3.5 w-3.5" />

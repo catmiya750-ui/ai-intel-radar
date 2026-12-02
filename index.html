@@ -1,29 +1,38 @@
 <!doctype html>
 <html lang="en" data-theme="linear-zinc" class="dark">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/png" href="/nous-logo.png" />
-    <title>Nous — AI, Tech &amp; Career Intelligence</title>
-    <script>
-      (function () {
-        try {
-          var raw = localStorage.getItem('ai_tech_intel_radar_settings_v1');
-          var parsed = raw ? JSON.parse(raw) : null;
-          var theme = parsed && parsed.uiPreferences && parsed.uiPreferences.theme;
-          var valid = ['linear-zinc', 'obsidian-amber', 'editorial-paper', 'midnight-bento', 'swiss-mono'];
-          var resolved = valid.indexOf(theme) !== -1 ? theme : 'linear-zinc';
-          var isLight = resolved === 'editorial-paper' || resolved === 'swiss-mono';
-          var root = document.documentElement;
-          root.setAttribute('data-theme', resolved);
-          root.classList.toggle('dark', !isLight);
-          root.style.colorScheme = isLight ? 'light' : 'dark';
-        } catch (e) {}
-      })();
-    </script>
-  </head>
-  <body class="antialiased">
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#09090b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/nous-logo.png" />
+  <link rel="icon" type="image/png" href="/nous-logo.png" />
+  <title>Nous — AI, Tech &amp; Career Intelligence</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem('ai_tech_intel_radar_settings_v1');
+        var parsed = raw ? JSON.parse(raw) : null;
+        var theme = parsed && parsed.uiPreferences && parsed.uiPreferences.theme;
+        var resolved = theme === 'editorial-paper' ? 'editorial-paper' : 'linear-zinc';
+        var isLight = resolved === 'editorial-paper';
+        var root = document.documentElement;
+        root.setAttribute('data-theme', resolved);
+        root.classList.toggle('dark', !isLight);
+        root.style.colorScheme = isLight ? 'light' : 'dark';
+      } catch (e) { }
+    })();
+  </script>
+</head>
+
+<body class="antialiased">
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+
 </html>

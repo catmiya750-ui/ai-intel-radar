@@ -1,10 +1,20 @@
 const DB_NAME = 'ai_tech_intel_articles_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const ARTICLES_STORE = 'articles';
 const CHECKPOINTS_STORE = 'syncCheckpoints';
+const SKILLS_STORE = 'skills';
+const LEARNING_LOG_STORE = 'learningLog';
+const GOALS_STORE = 'goals';
+const DEMAND_SNAPSHOTS_STORE = 'skillDemandSnapshots';
 
 const memoryArticles = new Map();
 const memoryCheckpoints = new Map();
+const memoryStores = {
+  [SKILLS_STORE]: new Map(),
+  [LEARNING_LOG_STORE]: new Map(),
+  [GOALS_STORE]: new Map(),
+  [DEMAND_SNAPSHOTS_STORE]: new Map(),
+};
 
 function hasIndexedDB() {
   return typeof indexedDB !== 'undefined';
@@ -29,6 +39,26 @@ function openDb() {
       }
       if (!db.objectStoreNames.contains(CHECKPOINTS_STORE)) {
         db.createObjectStore(CHECKPOINTS_STORE, { keyPath: 'sourceId' });
+      }
+      if (!db.objectStoreNames.contains(SKILLS_STORE)) {
+        db.createObjectStore(SKILLS_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(LEARNING_LOG_STORE)) {
+        const logStore = db.createObjectStore(LEARNING_LOG_STORE, { keyPath: 'id' });
+        logStore.createIndex('date', 'date', { unique: false });
+        logStore.createIndex('skillIds', 'skillIds', {
+          unique: false,
+          multiEntry: true,
+        });
+      }
+      if (!db.objectStoreNames.contains(GOALS_STORE)) {
+        db.createObjectStore(GOALS_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(DEMAND_SNAPSHOTS_STORE)) {
+        const snapStore = db.createObjectStore(DEMAND_SNAPSHOTS_STORE, {
+          keyPath: 'id',
+        });
+        snapStore.createIndex('capturedAt', 'capturedAt', { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -204,3 +234,72 @@ export async function clearArticlesDB() {
   });
   db.close();
 }
+
+async function getAllFromStore(storeName) {
+  const db = await openDb().catch(() => null);
+  if (!db) {
+    return Array.from(memoryStores[storeName]?.values() || []);
+  }
+  const tx = db.transaction(storeName, 'readonly');
+  const all = await reqToPromise(tx.objectStore(storeName).getAll());
+  db.close();
+  return Array.isArray(all) ? all : [];
+}
+
+async function putManyInStore(storeName, items = []) {
+  const list = Array.isArray(items) ? items.filter((x) => x && x.id) : [];
+  if (list.length === 0) return [];
+  const db = await openDb().catch(() => null);
+  if (!db) {
+    for (const item of list) {
+      memoryStores[storeName].set(item.id, item);
+    }
+    return list;
+  }
+  const tx = db.transaction(storeName, 'readwrite');
+  const store = tx.objectStore(storeName);
+  for (const item of list) store.put(item);
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+  return list;
+}
+
+async function deleteFromStore(storeName, id) {
+  if (!id) return;
+  const db = await openDb().catch(() => null);
+  if (!db) {
+    memoryStores[storeName]?.delete(id);
+    return;
+  }
+  const tx = db.transaction(storeName, 'readwrite');
+  tx.objectStore(storeName).delete(id);
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+export const getAllSkills = () => getAllFromStore(SKILLS_STORE);
+export const upsertSkill = async (skill) => (await putManyInStore(SKILLS_STORE, [skill]))[0];
+export const upsertSkills = (skills) => putManyInStore(SKILLS_STORE, skills);
+export const deleteSkill = (id) => deleteFromStore(SKILLS_STORE, id);
+
+export const getAllLearningLogs = () => getAllFromStore(LEARNING_LOG_STORE);
+export const upsertLearningLog = async (entry) =>
+  (await putManyInStore(LEARNING_LOG_STORE, [entry]))[0];
+export const upsertLearningLogs = (entries) => putManyInStore(LEARNING_LOG_STORE, entries);
+export const deleteLearningLog = (id) => deleteFromStore(LEARNING_LOG_STORE, id);
+
+export const getAllGoals = () => getAllFromStore(GOALS_STORE);
+export const upsertGoal = async (goal) => (await putManyInStore(GOALS_STORE, [goal]))[0];
+export const upsertGoals = (goals) => putManyInStore(GOALS_STORE, goals);
+export const deleteGoal = (id) => deleteFromStore(GOALS_STORE, id);
+
+export const getAllDemandSnapshots = () => getAllFromStore(DEMAND_SNAPSHOTS_STORE);
+export const saveDemandSnapshot = async (snapshot) =>
+  (await putManyInStore(DEMAND_SNAPSHOTS_STORE, [snapshot]))[0];
+

@@ -69,8 +69,11 @@ function isAllowedJobsUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
-    if (JOBS_ALLOWED_HOSTS.includes(parsed.hostname)) return true;
-    if (parsed.hostname.endsWith('.myworkdayjobs.com')) return true;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (isPrivateOrBlockedHost(host)) return false;
+    if (JOBS_ALLOWED_HOSTS.includes(host)) return true;
+    if (host.endsWith('.myworkdayjobs.com')) return true;
     return false;
   } catch {
     return false;
@@ -128,7 +131,115 @@ const CORS_HEADERS = {
   'Access-Control-Expose-Headers': 'ETag, Last-Modified',
 };
 
-async function handleProxyRequest(request, validator) {
+const MAX_BODY_BYTES = 32 * 1024; // 32KB payload limit
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_STORE = new Map();
+
+export function isAllowedOrigin(request) {
+  const origin = request.headers.get('Origin');
+  if (origin) {
+    try {
+      const originHost = new URL(origin).hostname.toLowerCase();
+      const workerHost = new URL(request.url).hostname.toLowerCase();
+      if (
+        originHost === workerHost ||
+        originHost === 'localhost' ||
+        originHost === '127.0.0.1'
+      ) {
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+  const secFetchSite = (request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+  if (secFetchSite === 'cross-site') return false;
+  return true;
+}
+
+export function checkRateLimit(
+  ip,
+  bucketKey,
+  maxRequests,
+  nowMs = Date.now(),
+  windowMs = RATE_LIMIT_WINDOW_MS
+) {
+  const key = `${bucketKey}:${ip || 'unknown'}`;
+  const cutoff = nowMs - windowMs;
+  const prev = RATE_LIMIT_STORE.get(key) || [];
+  const active = prev.filter((ts) => ts > cutoff);
+
+  if (active.length >= maxRequests) {
+    RATE_LIMIT_STORE.set(key, active);
+    return { allowed: false };
+  }
+
+  active.push(nowMs);
+  if (RATE_LIMIT_STORE.size > 5000) {
+    const oldestKey = RATE_LIMIT_STORE.keys().next().value;
+    if (oldestKey) RATE_LIMIT_STORE.delete(oldestKey);
+  }
+  RATE_LIMIT_STORE.set(key, active);
+  return { allowed: true };
+}
+
+export function resetRateLimitStore() {
+  RATE_LIMIT_STORE.clear();
+}
+
+async function readJsonWithSizeLimit(request, maxBytes = MAX_BODY_BYTES) {
+  const contentLength = Number(request.headers.get('Content-Length') || 0);
+  if (contentLength > maxBytes) {
+    return { tooLarge: true, data: null };
+  }
+  const rawText = await request.text();
+  const byteLen = new TextEncoder().encode(rawText).byteLength;
+  if (byteLen > maxBytes) {
+    return { tooLarge: true, data: null };
+  }
+  return { tooLarge: false, data: JSON.parse(rawText) };
+}
+
+function guardProxySecurity(request, bucketKey, maxPerMinute) {
+  if (!isAllowedOrigin(request)) {
+    return new Response(
+      JSON.stringify({ ok: false, error: 'Forbidden: unauthorized origin' }),
+      {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+      }
+    );
+  }
+
+  if (maxPerMinute > 0) {
+    const clientIp =
+      request.headers.get('CF-Connecting-IP') ||
+      request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+      'unknown';
+    const rl = checkRateLimit(clientIp, bucketKey, maxPerMinute);
+    if (!rl.allowed) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          error: 'Rate limit exceeded. Try again shortly.',
+        }),
+        {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json',
+            'Retry-After': '60',
+            ...CORS_HEADERS,
+          },
+        }
+      );
+    }
+  }
+
+  return null;
+}
+
+async function handleProxyRequest(request, validator, { bucketKey = 'proxy', maxPerMinute = 60 } = {}) {
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
@@ -139,9 +250,21 @@ async function handleProxyRequest(request, validator) {
     });
   }
 
+  const securityError = guardProxySecurity(request, bucketKey, maxPerMinute);
+  if (securityError) return securityError;
+
   try {
-    const { targetUrl, method = 'POST', headers = {}, body } =
-      await request.json();
+    const { tooLarge, data } = await readJsonWithSizeLimit(request);
+    if (tooLarge) {
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Payload too large (max 32KB)' }),
+        {
+          status: 413,
+          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        }
+      );
+    }
+    const { targetUrl, method = 'POST', headers = {}, body } = data || {};
 
     if (typeof targetUrl !== 'string' || !validator(targetUrl)) {
       return new Response(
@@ -202,13 +325,26 @@ async function handleArticlesProxyRequest(request) {
     });
   }
 
+  const securityError = guardProxySecurity(request, 'articles-proxy', 60);
+  if (securityError) return securityError;
+
   try {
+    const { tooLarge, data } = await readJsonWithSizeLimit(request);
+    if (tooLarge) {
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Payload too large (max 32KB)' }),
+        {
+          status: 413,
+          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        }
+      );
+    }
     const {
       targetUrl,
       method = 'GET',
       headers = {},
       allowCustomRss = false,
-    } = await request.json();
+    } = data || {};
 
     const effectiveMethod = String(method || 'GET').toUpperCase();
     if (
@@ -339,8 +475,21 @@ async function handleArticleReaderRequest(request) {
     });
   }
 
+  const securityError = guardProxySecurity(request, 'article-reader', 30);
+  if (securityError) return securityError;
+
   try {
-    const { url: targetUrl } = await request.json();
+    const { tooLarge, data } = await readJsonWithSizeLimit(request);
+    if (tooLarge) {
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Payload too large (max 32KB)' }),
+        {
+          status: 413,
+          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        }
+      );
+    }
+    const { url: targetUrl } = data || {};
     if (typeof targetUrl !== 'string' || !isAllowedReaderUrl(targetUrl)) {
       return new Response(
         JSON.stringify({
@@ -416,13 +565,18 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === '/api/x-proxy') {
-      return handleProxyRequest(request, (targetUrl) =>
-        X_ALLOWED_PREFIXES.some((prefix) => targetUrl.startsWith(prefix))
+      return handleProxyRequest(
+        request,
+        (targetUrl) => X_ALLOWED_PREFIXES.some((prefix) => targetUrl.startsWith(prefix)),
+        { bucketKey: 'x-proxy', maxPerMinute: 60 }
       );
     }
 
     if (url.pathname === '/api/jobs-proxy') {
-      return handleProxyRequest(request, isAllowedJobsUrl);
+      return handleProxyRequest(request, isAllowedJobsUrl, {
+        bucketKey: 'jobs-proxy',
+        maxPerMinute: 60,
+      });
     }
 
     if (url.pathname === '/api/articles-proxy') {

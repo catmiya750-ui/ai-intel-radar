@@ -1,69 +1,35 @@
-import {
-  Radar,
-  Compass,
-  Cpu,
-  BookOpen,
-  Users,
-  Briefcase,
-  Rocket,
-  Bookmark,
-} from 'lucide-react';
+import { Sun, Layers, Briefcase, BookOpen } from 'lucide-react';
 
-export const NAV_TABS = [
+export const PRIMARY_NAV_TABS = [
   {
-    id: 'daily-radar',
-    label: 'Daily Career Radar',
-    shortLabel: 'Home',
-    icon: Radar,
-    description: 'Executive briefing, signal velocity, and top career intel.',
+    id: 'today',
+    label: 'Today',
+    shortLabel: 'Today',
+    icon: Sun,
+    description: 'Home overview, weekly focus & recommended reading.',
   },
   {
-    id: 'discovery',
-    label: 'Discovery',
-    shortLabel: 'Discovery',
-    icon: Compass,
-    description: 'Real-time free tech & business articles with story clustering.',
+    id: 'my-skills',
+    label: 'My Skills',
+    shortLabel: 'My Skills',
+    icon: Layers,
+    description: 'Skill inventory, 0–4 levels, proof & stale tracking.',
   },
   {
-    id: 'ai-labs',
-    label: 'AI Labs & Big Tech',
-    shortLabel: 'AI Labs',
-    icon: Cpu,
-    description: 'Frontier lab releases, model updates, and infrastructure news.',
-  },
-  {
-    id: 'research-papers',
-    label: 'Research & Papers',
-    shortLabel: 'Research',
-    icon: BookOpen,
-    description: 'ArXiv preprints, benchmarks, and technical breakthroughs.',
-  },
-  {
-    id: 'founders-socials',
-    label: 'Founders & Socials',
-    shortLabel: 'Socials',
-    icon: Users,
-    description: 'Curated X (Twitter) list signals from founders and researchers.',
-  },
-  {
-    id: 'layoffs-hiring',
-    label: 'Layoffs & Hiring Radar',
-    shortLabel: 'Hiring',
+    id: 'market',
+    label: 'Market',
+    shortLabel: 'Market',
     icon: Briefcase,
-    description: 'Greenhouse & Lever role tracking alongside layoff alerts.',
+    description: 'Live company job boards, hiring radar & role demand.',
   },
   {
-    id: 'startups',
-    label: 'Startups',
-    shortLabel: 'Startups',
-    icon: Rocket,
-    description: 'AI & Non-AI startups across 6 global hubs: funding, GTM, and P&L.',
-  },
-  {
-    id: 'saved-bookmarks',
-    label: 'Saved / Bookmarks',
-    shortLabel: 'Saved',
-    icon: Bookmark,
-    description: 'Bookmarked articles, papers, and job leads for later.',
+    id: 'journal-roadmap',
+    label: 'Journal & Roadmap',
+    shortLabel: 'Journal',
+    icon: BookOpen,
+    description: 'Learning log, streak & 30/60/90-day career roadmap.',
   },
 ];
+
+// Keep NAV_TABS exported for CommandPalette compatibility
+export const NAV_TABS = PRIMARY_NAV_TABS;

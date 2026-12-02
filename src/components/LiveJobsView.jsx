@@ -24,14 +24,18 @@ import {
 } from '../constants/jobPortalsConfig';
 import {
   flattenCachedJobs,
+  hydrateTopTargetJobDescriptions,
   loadCustomRoles,
   loadJobsCacheV2,
   parseCityAndWorkMode,
   parseExperienceInfo,
+  recordWeeklyDemandSnapshot,
   saveCustomRoles,
   saveJobsCacheV2,
   syncLiveJobPortals,
 } from '../utils/jobsFetcher';
+import { calculateJobMatch } from '../services/gapAnalyzer';
+import { SKILL_TAXONOMY } from '../data/skillTaxonomy';
 import { testAndFetchCustomPortal } from '../utils/portalUrlParser';
 import EmptyStateCard from './EmptyStateCard';
 
@@ -81,6 +85,10 @@ export default function LiveJobsView({
   onAddCustomPortal,
   bookmarkedUrls = new Set(),
   onToggleBookmark,
+  userSkills = [],
+  targetProfile = {},
+  onJobsSynced,
+  onAddMissingSkill,
 }) {
   const [jobsCache, setJobsCache] = useState(() => loadJobsCacheV2());
   const [syncProgress, setSyncProgress] = useState({
@@ -91,8 +99,18 @@ export default function LiveJobsView({
 
   const [companyGroup, setCompanyGroup] = useState('All');
   const [locationScope, setLocationScope] = useState('India'); // 'All' | 'India' | 'Global'
-  const [indiaCity, setIndiaCity] = useState('All India');
+  const [indiaCity, setIndiaCity] = useState(() =>
+    INDIA_CITIES.includes(targetProfile?.targetCity)
+      ? targetProfile.targetCity
+      : 'All India'
+  );
   const [roleFilter, setRoleFilter] = useState('All Roles');
+  const [fitModalJob, setFitModalJob] = useState(null);
+
+  const skillNameMap = useMemo(
+    () => new Map(SKILL_TAXONOMY.map((s) => [s.id, s])),
+    []
+  );
   const [expFilter, setExpFilter] = useState('All Exp');
   const [customRoles, setCustomRoles] = useState(() => loadCustomRoles());
   const [newRoleInput, setNewRoleInput] = useState('');
@@ -118,7 +136,15 @@ export default function LiveJobsView({
           setSyncProgress({ completed, total, syncing: completed < total });
         },
       });
-      setJobsCache(updated);
+      const hydrated = await hydrateTopTargetJobDescriptions(
+        updated,
+        targetProfile?.targetRole || '',
+        25
+      );
+      setJobsCache(hydrated);
+      const flat = flattenCachedJobs(hydrated);
+      await recordWeeklyDemandSnapshot(flat, targetProfile);
+      onJobsSynced?.(flat);
     } finally {
       setSyncProgress((prev) => ({ ...prev, syncing: false }));
     }
@@ -601,6 +627,7 @@ export default function LiveJobsView({
                 publishedAt: job.updatedAt,
                 timestamp: Date.parse(job.updatedAt) || Date.now(),
               };
+              const jobMatch = calculateJobMatch(userSkills, job);
 
               return (
                 <article
@@ -614,9 +641,24 @@ export default function LiveJobsView({
                       <span className="text-xs font-semibold text-zinc-200">
                         {job.companyName}
                       </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">
-                        {job.companyGroup}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {jobMatch.matchPercent !== null && (
+                          <span
+                            className={`text-[10px] font-semibold tabular-nums px-2 py-0.5 rounded-full border ${
+                              jobMatch.matchPercent >= 75
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                : jobMatch.matchPercent >= 50
+                                ? 'bg-zinc-800 text-zinc-200 border-zinc-700'
+                                : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                            }`}
+                          >
+                            {jobMatch.matchPercent}% Match
+                          </span>
+                        )}
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">
+                          {job.companyGroup}
+                        </span>
+                      </div>
                     </div>
 
                     <h3 className="text-sm font-semibold text-zinc-100 leading-snug">
@@ -643,6 +685,28 @@ export default function LiveJobsView({
                       <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
                         {job.descriptionSnippet}
                       </p>
+                    )}
+
+                    {(jobMatch.matchedSkills.length > 0 ||
+                      jobMatch.missingSkills.length > 0) && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {jobMatch.matchedSkills.slice(0, 3).map((sid) => (
+                          <span
+                            key={`m-${sid}`}
+                            className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/25"
+                          >
+                            ✓ {skillNameMap.get(sid)?.name || sid}
+                          </span>
+                        ))}
+                        {jobMatch.missingSkills.slice(0, 3).map((sid) => (
+                          <span
+                            key={`miss-${sid}`}
+                            className="text-[10px] px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/25"
+                          >
+                            Missing: {skillNameMap.get(sid)?.name || sid}
+                          </span>
+                        ))}
+                      </div>
                     )}
 
                     {isExpanded && (
@@ -677,6 +741,18 @@ export default function LiveJobsView({
                         )}
                         Details
                       </button>
+
+                      {(jobMatch.matchedSkills.length > 0 ||
+                        jobMatch.missingSkills.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => setFitModalJob({ job, jobMatch })}
+                          className="text-xs font-medium cursor-pointer"
+                          style={{ color: 'var(--accent-primary)' }}
+                        >
+                          Check job fit
+                        </button>
+                      )}
 
                       {onToggleBookmark && (
                         <button
@@ -801,6 +877,120 @@ export default function LiveJobsView({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Check Job Fit Modal */}
+      {fitModalJob && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
+            onClick={() => setFitModalJob(null)}
+          />
+          <div className="relative z-10 w-full max-w-lg rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-xs font-medium text-[var(--text-secondary)]">
+                  {fitModalJob.job.companyName}
+                </div>
+                <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                  {fitModalJob.job.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFitModalJob(null)}
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-3.5 flex items-center justify-between">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                Your Readiness Match
+              </span>
+              <span className="text-lg font-bold tabular-nums text-[var(--text-primary)]">
+                {fitModalJob.jobMatch.matchPercent ?? 0}%
+              </span>
+            </div>
+
+            {fitModalJob.jobMatch.matchedSkills.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-emerald-400">
+                  Skills You Already Have ({fitModalJob.jobMatch.matchedSkills.length})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {fitModalJob.jobMatch.matchedSkills.map((sid) => (
+                    <span
+                      key={sid}
+                      className="text-xs px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/30"
+                    >
+                      ✓ {skillNameMap.get(sid)?.name || sid}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {fitModalJob.jobMatch.missingSkills.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-amber-400">
+                  Missing Skills ({fitModalJob.jobMatch.missingSkills.length}) &mdash; Click to add to My Skills
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {fitModalJob.jobMatch.missingSkills.map((sid) => {
+                    const meta = skillNameMap.get(sid);
+                    return (
+                      <button
+                        key={sid}
+                        type="button"
+                        onClick={() => {
+                          onAddMissingSkill?.({
+                            id: sid,
+                            name: meta?.name || sid,
+                            category: meta?.category || 'Software Engineering',
+                            level: 0,
+                            targetLevel: 3,
+                            lastPracticed: new Date().toISOString(),
+                            evidence: [],
+                            updatedAt: new Date().toISOString(),
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        {meta?.name || sid}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setFitModalJob(null)}
+                className="rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs text-[var(--text-secondary)] cursor-pointer"
+              >
+                Close
+              </button>
+              <a
+                href={fitModalJob.job.applyUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
+                style={{
+                  backgroundColor: 'var(--accent-primary)',
+                  color: 'var(--accent-primary-fg)',
+                }}
+              >
+                Apply Official
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          </div>
         </div>
       )}
     </div>

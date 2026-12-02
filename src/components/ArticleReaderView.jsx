@@ -17,11 +17,14 @@ import {
   ListTree,
   ChevronDown,
   ChevronUp,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
 import {
   generateEasySummary,
   loadEasySummaryCache,
 } from '../utils/easySummarizer';
+import { matchSkillsFromText } from '../data/skillTaxonomy';
 import {
   extractH2Headings,
   formatArticleWithFreeLlm,
@@ -229,6 +232,8 @@ export default function ArticleReaderView({
   settings,
   isBookmarked = false,
   onToggleBookmark,
+  skills = [],
+  onMarkAsLearned,
 }) {
   const [loading, setLoading] = useState(false);
   const [extracted, setExtracted] = useState(null);
@@ -245,6 +250,12 @@ export default function ArticleReaderView({
 
   const [summary, setSummary] = useState(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
+  const [learnModalOpen, setLearnModalOpen] = useState(false);
+  const [learnTopic, setLearnTopic] = useState('');
+  const [learnMinutes, setLearnMinutes] = useState(15);
+  const [learnNote, setLearnNote] = useState('');
+  const [learnSkillIds, setLearnSkillIds] = useState([]);
+  const [markedLearnedDone, setMarkedLearnedDone] = useState(false);
   const scrollContainerRef = useRef(null);
 
   useEffect(() => {
@@ -269,6 +280,8 @@ export default function ArticleReaderView({
     setPexelsFallbackUrl(null);
     setScrollProgress(0);
     setViewMode('formatted');
+    setLearnModalOpen(false);
+    setMarkedLearnedDone(false);
 
     const cachedFormatted = loadFormattedArticleCache(article);
     setFormattedData(cachedFormatted || null);
@@ -697,6 +710,38 @@ export default function ArticleReaderView({
     URL.revokeObjectURL(url);
   };
 
+  const handleOpenMarkLearned = () => {
+    const autoMatched = matchSkillsFromText(
+      `${displayTitle} ${activeMarkdown.slice(0, 1500)}`
+    ).map((m) => m.id);
+    setLearnTopic(displayTitle);
+    setLearnMinutes(15);
+    setLearnNote('');
+    setLearnSkillIds(autoMatched);
+    setLearnModalOpen(true);
+  };
+
+  const handleSaveMarkLearned = async (e) => {
+    e.preventDefault();
+    if (!learnTopic.trim()) return;
+    await onMarkAsLearned?.({
+      id: `log-${Date.now()}`,
+      topic: learnTopic.trim(),
+      sourceType:
+        article.sourceType === 'Research Preprint' ||
+        String(article.url || '').includes('arxiv.org')
+          ? 'paper'
+          : 'article',
+      sourceUrl: article.url,
+      skillIds: learnSkillIds,
+      minutesSpent: Math.max(1, Number(learnMinutes) || 15),
+      note: learnNote.trim(),
+      date: new Date().toISOString().slice(0, 10),
+    });
+    setLearnModalOpen(false);
+    setMarkedLearnedDone(true);
+  };
+
   const handleToggleSummary = async () => {
     if (summary) {
       setSummary(null);
@@ -867,6 +912,30 @@ export default function ArticleReaderView({
               )}
               Easy Summary
             </button>
+
+            {onMarkAsLearned && (
+              <button
+                type="button"
+                onClick={handleOpenMarkLearned}
+                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer"
+                style={
+                  markedLearnedDone
+                    ? {
+                        backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                        borderColor: 'rgba(16, 185, 129, 0.4)',
+                        color: '#10b981',
+                      }
+                    : {
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }
+                }
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {markedLearnedDone ? 'Learned' : 'Mark as Learned'}
+              </button>
+            )}
 
             <button
               type="button"
@@ -1125,6 +1194,139 @@ export default function ArticleReaderView({
             )}
           </article>
         </div>
+
+        {/* 1-Click Mark as Learned Popover Modal */}
+        {learnModalOpen && (
+          <div className="fixed inset-0 z-30 flex items-center justify-center p-4">
+            <div
+              className="fixed inset-0 bg-black/60"
+              onClick={() => setLearnModalOpen(false)}
+            />
+            <form
+              onSubmit={handleSaveMarkLearned}
+              className="relative z-10 w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3.5 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Mark as Learned
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setLearnModalOpen(false)}
+                  className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Topic
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={learnTopic}
+                  onChange={(e) => setLearnTopic(e.target.value)}
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Time Spent (mins)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={learnMinutes}
+                    onChange={(e) => setLearnMinutes(e.target.value)}
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-2 text-xs tabular-nums text-[var(--text-primary)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Matched Skills
+                  </label>
+                  <div className="text-xs text-[var(--text-secondary)] py-2 truncate">
+                    {learnSkillIds.length} skill(s) linked
+                  </div>
+                </div>
+              </div>
+
+              {skills.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                  {skills.map((sk) => {
+                    const active = learnSkillIds.includes(sk.id);
+                    return (
+                      <button
+                        key={sk.id}
+                        type="button"
+                        onClick={() =>
+                          setLearnSkillIds((prev) =>
+                            prev.includes(sk.id)
+                              ? prev.filter((x) => x !== sk.id)
+                              : [...prev, sk.id]
+                          )
+                        }
+                        className="rounded-lg border px-2 py-0.5 text-[11px] cursor-pointer"
+                        style={
+                          active
+                            ? {
+                                backgroundColor: 'var(--accent-soft)',
+                                borderColor: 'var(--accent-primary)',
+                                color: 'var(--text-primary)',
+                              }
+                            : {
+                                backgroundColor: 'var(--bg-surface-elevated)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--text-secondary)',
+                              }
+                        }
+                      >
+                        {sk.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Takeaway Note (optional)
+                </label>
+                <input
+                  type="text"
+                  value={learnNote}
+                  onChange={(e) => setLearnNote(e.target.value)}
+                  placeholder="One key insight from this article..."
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setLearnModalOpen(false)}
+                  className="rounded-xl border border-[var(--border-subtle)] px-3.5 py-2 text-xs text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent-primary)',
+                    color: 'var(--accent-primary-fg)',
+                  }}
+                >
+                  Save to Journal
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     </div>
   );

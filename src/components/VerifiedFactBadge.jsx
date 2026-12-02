@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
+import { COPY } from '../constants/copy';
 
 export default function VerifiedFactBadge({
   score,
@@ -14,9 +15,9 @@ export default function VerifiedFactBadge({
   const isPartial = score >= 70 && score < 90;
 
   const tooltipText = isTrusted
-    ? `Verified Factual (${score}%) • ${breakdown || 'Numbers, entities & source matched'}`
+    ? `${COPY.factChecked} (${score}%) • ${breakdown || 'Numbers, entities & source matched'}`
     : isPartial
-    ? `Partially Grounded (${score}%) • ${breakdown}`
+    ? `Partially ${COPY.factChecked.toLowerCase()} (${score}%) • ${breakdown}`
     : `Low Confidence (${score}%) • Raw source shown`;
 
   return (

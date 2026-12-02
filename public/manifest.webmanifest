@@ -1,0 +1,23 @@
+{
+  "name": "Nous — Personal Career Growth Dashboard",
+  "short_name": "Nous",
+  "description": "Local-first AI & career intelligence: track skills, live job market demand, and your 30/60/90-day learning roadmap.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    {
+      "src": "/nous-logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/nous-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

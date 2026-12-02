@@ -1,4 +1,6 @@
 import { JOB_PORTALS_CONFIG } from '../constants/jobPortalsConfig';
+import { extractSkillsFromText } from '../services/skillExtractor';
+import { saveDemandSnapshot } from '../services/articlesDB';
 
 export const JOBS_CACHE_V2_KEY = 'jobs_cache_v2';
 export const CUSTOM_ROLES_STORAGE_KEY = 'ai_tech_intel_custom_roles_v1';
@@ -112,14 +114,20 @@ function buildNormalizedJob(base, rawDescription = '') {
     fullDescription
   );
 
+  const requiredSkills = extractSkillsFromText(
+    `${base.title || ''} ${fullDescription}`
+  );
+
   return {
     ...base,
     city,
     workMode,
     experienceRequired,
     experienceBucket,
+    description: fullDescription,
     descriptionSnippet,
     fullDescription,
+    requiredSkills,
   };
 }
 
@@ -461,8 +469,135 @@ export function flattenCachedJobs(cache) {
   const companies = cache?.companies || {};
   for (const entry of Object.values(companies)) {
     if (Array.isArray(entry?.jobs)) {
-      all.push(...entry.jobs);
+      all.push(...entry.jobs.map((j) =>
+        Array.isArray(j.requiredSkills)
+          ? j
+          : {
+              ...j,
+              requiredSkills: extractSkillsFromText(
+                `${j.title || ''} ${j.fullDescription || j.description || ''}`
+              ),
+            }
+      ));
     }
   }
   return all;
+}
+
+export function getIsoWeekKey(date = new Date()) {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+export async function recordWeeklyDemandSnapshot(jobs = [], targetProfile = {}) {
+  const role = (targetProfile?.targetRole || 'All').trim();
+  const city = (targetProfile?.targetCity || 'All').trim();
+  const weekKey = getIsoWeekKey();
+  const counts = {};
+
+  for (const job of jobs) {
+    const skills =
+      Array.isArray(job.requiredSkills) && job.requiredSkills.length > 0
+        ? job.requiredSkills
+        : extractSkillsFromText(
+            `${job.title || ''} ${job.fullDescription || job.description || ''}`
+          );
+    for (const sid of skills) {
+      counts[sid] = (counts[sid] || 0) + 1;
+    }
+  }
+
+  const snapshot = {
+    id: `${weekKey}::${role.toLowerCase()}::${city.toLowerCase()}`,
+    capturedAt: new Date().toISOString(),
+    weekKey,
+    role,
+    city,
+    counts,
+    totalJobsScanned: jobs.length,
+  };
+
+  await saveDemandSnapshot(snapshot).catch(() => {});
+  return snapshot;
+}
+
+/**
+ * Lazily fetches full descriptions for up to top 25 target-role jobs from
+ * SmartRecruiters when only title/department was returned in list view.
+ */
+export async function hydrateTopTargetJobDescriptions(
+  cache,
+  targetRole = '',
+  limit = 25
+) {
+  const roleTerms = targetRole
+    .toLowerCase()
+    .split(/[\s/,&-]+/)
+    .filter((t) => t.length >= 2);
+
+  const candidates = [];
+  for (const [companyId, entry] of Object.entries(cache?.companies || {})) {
+    for (const job of entry?.jobs || []) {
+      const hasRichDesc = (job.fullDescription || '').length > 140;
+      const matchesRole =
+        roleTerms.length === 0 ||
+        roleTerms.some((t) => (job.title || '').toLowerCase().includes(t));
+      if (!hasRichDesc && matchesRole && String(job.id).includes('-sr-')) {
+        candidates.push({ companyId, job });
+      }
+    }
+  }
+
+  const slice = candidates.slice(0, limit);
+  if (slice.length === 0) return cache;
+
+  const updatedCompanies = { ...cache.companies };
+  for (let i = 0; i < slice.length; i += 3) {
+    const batch = slice.slice(i, i + 3);
+    await Promise.allSettled(
+      batch.map(async ({ companyId, job }) => {
+        const parts = String(job.applyUrl || '').split('/');
+        const postingId = parts[parts.length - 1];
+        const slug = parts[parts.length - 2];
+        if (!slug || !postingId) return;
+        const url = `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(
+          slug
+        )}/postings/${encodeURIComponent(postingId)}`;
+        const res = await fetchViaJobsProxy(url, { method: 'GET' });
+        if (!res.ok) return;
+        const detail = await res.json();
+        const sections = Object.values(detail?.jobAd?.sections || {})
+          .map((s) => s?.text || '')
+          .join(' ');
+        const plain = stripHtmlTags(sections);
+        if (!plain) return;
+
+        const nextSkills = extractSkillsFromText(`${job.title} ${plain}`);
+        const companyJobs = (updatedCompanies[companyId]?.jobs || []).map((j) =>
+          j.id === job.id
+            ? {
+                ...j,
+                description: plain,
+                fullDescription: plain,
+                descriptionSnippet:
+                  plain.length > 170 ? `${plain.slice(0, 170).trimEnd()}...` : plain,
+                requiredSkills: nextSkills,
+              }
+            : j
+        );
+        updatedCompanies[companyId] = {
+          ...updatedCompanies[companyId],
+          jobs: companyJobs,
+        };
+      })
+    );
+  }
+
+  const nextCache = { ...cache, companies: updatedCompanies, updatedAt: Date.now() };
+  saveJobsCacheV2(nextCache);
+  return nextCache;
 }

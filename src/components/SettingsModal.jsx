@@ -22,7 +22,13 @@ import {
   Rocket,
   Palette,
   Check,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
+import {
+  exportV2BackupJson,
+  importV2BackupJson,
+} from '../utils/v2Backup';
 import {
   DEFAULT_THEME_ID,
   UI_THEMES,
@@ -59,6 +65,11 @@ export default function SettingsModal({
   discoveryCheckpoints,
   isSyncingDiscovery,
   onSyncDiscovery,
+  targetProfile,
+  onV2DataImported,
+  onReplayTour,
+  canInstallApp = false,
+  onInstallApp,
 }) {
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -100,6 +111,7 @@ export default function SettingsModal({
   const [csCareersUrl, setCsCareersUrl] = useState('');
 
   const [importStatus, setImportStatus] = useState(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const fileInputRef = useRef(null);
 
   useEffect(() => {
@@ -213,11 +225,15 @@ export default function SettingsModal({
     if (!file) return;
     try {
       const text = await file.text();
-      const imported = parseImportedSettings(text);
-      onUpdateSettings(imported);
-      setImportStatus({ ok: true, message: `Imported settings from ${file.name}.` });
+      const result = await importV2BackupJson(text);
+      onUpdateSettings(result.settings);
+      onV2DataImported?.(result);
+      setImportStatus({
+        ok: true,
+        message: `Imported ${file.name} (${result.counts.skills} skills, ${result.counts.learningLog} logs, ${result.counts.goals} goals).`,
+      });
     } catch {
-      setImportStatus({ ok: false, message: 'Invalid JSON file. Please export a valid settings file.' });
+      setImportStatus({ ok: false, message: 'Invalid JSON file. Please export a valid backup file.' });
     } finally {
       e.target.value = '';
     }
@@ -545,6 +561,78 @@ export default function SettingsModal({
             </div>
           </section>
 
+          {/* FULL V2 BACKUP & RESTORE */}
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                Backup &amp; Restore (nous-v2-backup.json)
+              </div>
+              <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                Exports your profile, skills, learning journal, roadmap goals, and settings.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {canInstallApp && typeof onInstallApp === 'function' && (
+                <button
+                  type="button"
+                  onClick={onInstallApp}
+                  className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent-primary)',
+                    color: 'var(--accent-primary-fg)',
+                  }}
+                >
+                  Install Nous App
+                </button>
+              )}
+              {typeof onReplayTour === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onReplayTour();
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                >
+                  Replay tour
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => exportV2BackupJson(settings, targetProfile)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export Backup
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Import
+              </button>
+            </div>
+          </section>
+
+          {/* ADVANCED ACCORDION (API Keys, Custom RSS Feeds & Ranking Weights) */}
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setAdvancedOpen((v) => !v)}
+              className="w-full flex items-center justify-between px-4 py-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            >
+              <span>Advanced (Optional AI Keys, Custom RSS Feeds &amp; Ranking Weights)</span>
+              {advancedOpen ? (
+                <ChevronUp className="h-4 w-4 text-[var(--text-muted)]" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-[var(--text-muted)]" />
+              )}
+            </button>
+
+            {advancedOpen && (
+              <div className="p-4 pt-2 space-y-8 border-t border-[var(--border-subtle)]">
           {/* SECTION A: AI Provider Mode */}
           <section className="space-y-4">
             <div className="flex items-center gap-2">
@@ -1744,6 +1832,9 @@ export default function SettingsModal({
             isSyncing={isSyncingDiscovery}
             onSyncSources={onSyncDiscovery}
           />
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Footer */}
