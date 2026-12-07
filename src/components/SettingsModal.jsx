@@ -26,10 +26,6 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import {
-  exportV2BackupJson,
-  importV2BackupJson,
-} from '../utils/v2Backup';
-import {
   DEFAULT_THEME_ID,
   UI_THEMES,
   applyThemeToDocument,
@@ -45,15 +41,17 @@ import {
 } from '../constants/settings';
 import { STARTUP_SECTORS } from '../constants/startupsDirectory';
 import {
-  exportSettingsJson,
+  exportAllBackupJson,
   fetchOpenRouterFreeModels,
-  parseImportedSettings,
+  importSettingsBackupAsync,
   testProviderConnection,
 } from '../utils/settingsStorage';
 import { testXProviderConnection } from '../utils/xProviderManager';
 import { PRODUCT_NAME } from '../constants/branding';
+import { COPY } from '../copy';
 import BrandLogo from './BrandLogo';
 import DiscoverySettingsPanel from './DiscoverySettingsPanel';
+import WatchlistBar from './WatchlistBar';
 
 export default function SettingsModal({
   isOpen,
@@ -65,11 +63,13 @@ export default function SettingsModal({
   discoveryCheckpoints,
   isSyncingDiscovery,
   onSyncDiscovery,
-  targetProfile,
-  onV2DataImported,
-  onReplayTour,
+  onBackupImported,
+  watchlist = [],
+  onAddWatchlistTag,
+  onRemoveWatchlistTag,
   canInstallApp = false,
   onInstallApp,
+  onReplayTour,
 }) {
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -225,15 +225,15 @@ export default function SettingsModal({
     if (!file) return;
     try {
       const text = await file.text();
-      const result = await importV2BackupJson(text);
+      const result = await importSettingsBackupAsync(text);
       onUpdateSettings(result.settings);
-      onV2DataImported?.(result);
+      onBackupImported?.(result);
       setImportStatus({
         ok: true,
-        message: `Imported ${file.name} (${result.counts.skills} skills, ${result.counts.learningLog} logs, ${result.counts.goals} goals).`,
+        message: `Imported settings, watchlist & saved highlights from ${file.name}.`,
       });
     } catch {
-      setImportStatus({ ok: false, message: 'Invalid JSON file. Please export a valid backup file.' });
+      setImportStatus({ ok: false, message: 'Invalid JSON file. Please export a valid settings backup.' });
     } finally {
       e.target.value = '';
     }
@@ -548,10 +548,10 @@ export default function SettingsModal({
                     </div>
 
                     <div>
-                      <div className="text-xs font-semibold text-slate-100">
+                      <div className="text-xs font-semibold text-[var(--text)]">
                         {theme.name}
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                      <p className="text-[11px] text-[var(--muted)] mt-0.5 leading-snug">
                         {theme.description}
                       </p>
                     </div>
@@ -561,14 +561,22 @@ export default function SettingsModal({
             </div>
           </section>
 
-          {/* FULL V2 BACKUP & RESTORE */}
+          {onAddWatchlistTag && (
+            <WatchlistBar
+              watchlist={watchlist}
+              onAddTag={onAddWatchlistTag}
+              onRemoveTag={onRemoveWatchlistTag}
+            />
+          )}
+
+          {/* SETTINGS BACKUP & RESTORE */}
           <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-xs font-semibold text-[var(--text-primary)]">
-                Backup &amp; Restore (nous-v2-backup.json)
+                Settings Backup (nous-settings-backup.json)
               </div>
               <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                Exports your profile, skills, learning journal, roadmap goals, and settings.
+                Exports your theme, source settings, custom RSS feeds, ranking weights, and AI provider preferences.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -585,25 +593,13 @@ export default function SettingsModal({
                   Install Nous App
                 </button>
               )}
-              {typeof onReplayTour === 'function' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onReplayTour();
-                    onClose();
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
-                >
-                  Replay tour
-                </button>
-              )}
               <button
                 type="button"
-                onClick={() => exportV2BackupJson(settings, targetProfile)}
+                onClick={() => exportAllBackupJson(settings)}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" />
-                Export Backup
+                Export JSON
               </button>
               <button
                 type="button"
@@ -613,6 +609,19 @@ export default function SettingsModal({
                 <Upload className="h-3.5 w-3.5" />
                 Import
               </button>
+              {typeof onReplayTour === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose?.();
+                    onReplayTour();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Replay tour
+                </button>
+              )}
             </div>
           </section>
 
@@ -623,7 +632,7 @@ export default function SettingsModal({
               onClick={() => setAdvancedOpen((v) => !v)}
               className="w-full flex items-center justify-between px-4 py-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             >
-              <span>Advanced (Optional AI Keys, Custom RSS Feeds &amp; Ranking Weights)</span>
+              <span>Advanced ({COPY.useOwnAiKey}, Custom RSS Feeds, Ranking Weights &amp; Source Health)</span>
               {advancedOpen ? (
                 <ChevronUp className="h-4 w-4 text-[var(--text-muted)]" />
               ) : (
@@ -638,7 +647,7 @@ export default function SettingsModal({
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-cyan-400" />
               <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
-                Section A · AI Provider Mode
+                Section A &middot; {COPY.useOwnAiKey}
               </h3>
             </div>
 
@@ -1681,12 +1690,12 @@ export default function SettingsModal({
 
           <hr className="border-slate-800/80" />
 
-          {/* SECTION G: Hallucination Optimizer (Additive) */}
+          {/* SECTION G: Fact-check Verification (Additive) */}
           <section className="space-y-4">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-emerald-400" />
               <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
-                Section G · Hallucination Optimizer
+                Section G · Fact-check Verification
               </h3>
             </div>
 
@@ -1694,7 +1703,7 @@ export default function SettingsModal({
               <label className="flex items-start justify-between gap-3 cursor-pointer">
                 <div>
                   <div className="text-xs font-semibold text-slate-100">
-                    Enable Hallucination Optimizer &amp; Fact-Check Badges
+                    Enable Fact-check Verification &amp; Badges
                   </div>
                   <div className="text-[11px] text-slate-400 mt-0.5">
                     Scores primary items and cross-checks AI summaries against raw source numbers, quotes, and entities (0 extra LLM tokens).

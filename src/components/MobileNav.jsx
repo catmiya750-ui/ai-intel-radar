@@ -4,13 +4,13 @@ export default function MobileNav({ activeTab, onSelectTab }) {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-md"
+      className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
       style={{
         backgroundColor: 'color-mix(in srgb, var(--bg-sidebar) 94%, transparent)',
         borderColor: 'var(--border-subtle)',
       }}
     >
-      <div className="grid grid-cols-4">
+      <div className="grid grid-cols-5">
         {PRIMARY_NAV_TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;

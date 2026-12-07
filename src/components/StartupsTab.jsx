@@ -100,10 +100,11 @@ export default function StartupsTab({
   onAddCustomPortal,
   onOpenSettings,
   defaultSubView = 'directory',
-  userSkills = [],
-  targetProfile = {},
-  onJobsSynced,
-  onAddMissingSkill,
+  watchlist = [],
+  onAddWatchlistTag,
+  onRemoveWatchlistTag,
+  onOpenArticle,
+  onSelectCompany,
 }) {
   const [subView, setSubView] = useState(defaultSubView); // 'directory' | 'jobs'
   const [regionFilter, setRegionFilter] = useState('All');
@@ -340,10 +341,11 @@ export default function StartupsTab({
           onAddCustomPortal={onAddCustomPortal}
           bookmarkedUrls={bookmarkedUrls}
           onToggleBookmark={onToggleBookmark}
-          userSkills={userSkills}
-          targetProfile={targetProfile}
-          onJobsSynced={onJobsSynced}
-          onAddMissingSkill={onAddMissingSkill}
+          watchlist={watchlist}
+          onAddWatchlistTag={onAddWatchlistTag}
+          onRemoveWatchlistTag={onRemoveWatchlistTag}
+          onOpenArticle={onOpenArticle}
+          onSelectCompany={onSelectCompany}
         />
       ) : (
         <>

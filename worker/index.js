@@ -1,4 +1,7 @@
 import { extractArticleFromHtml } from './articleExtractor.js';
+import { handleResearchSearch } from './research/search.js';
+import { handleResearchResolve } from './research/resolve.js';
+import { handleResearchFulltext } from './research/fulltext.js';
 
 const X_ALLOWED_PREFIXES = [
   'https://api.brightdata.com/',
@@ -32,7 +35,7 @@ const ARTICLES_ALLOWED_DOMAINS = [
   'cnbc.com',
 ];
 
-function isPrivateOrBlockedHost(hostname) {
+export function isPrivateOrBlockedHost(hostname) {
   const host = (hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
   if (!host) return true;
   if (
@@ -123,13 +126,20 @@ export function isAllowedArticlesUrl(rawUrl, allowCustomRss = false, method = 'G
   }
 }
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers':
-    'Content-Type, Authorization, If-None-Match, If-Modified-Since',
-  'Access-Control-Expose-Headers': 'ETag, Last-Modified',
-};
+export function buildCorsHeaders(request, methods = 'POST, OPTIONS') {
+  const headers = {
+    'Access-Control-Allow-Methods': methods,
+    'Access-Control-Allow-Headers':
+      'Content-Type, Authorization, If-None-Match, If-Modified-Since',
+    'Access-Control-Expose-Headers': 'ETag, Last-Modified',
+    Vary: 'Origin',
+  };
+  const origin = request?.headers?.get?.('Origin');
+  if (origin && isAllowedOrigin(request)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  }
+  return headers;
+}
 
 const MAX_BODY_BYTES = 32 * 1024; // 32KB payload limit
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -201,13 +211,18 @@ async function readJsonWithSizeLimit(request, maxBytes = MAX_BODY_BYTES) {
   return { tooLarge: false, data: JSON.parse(rawText) };
 }
 
-function guardProxySecurity(request, bucketKey, maxPerMinute) {
+function guardProxySecurity(request, bucketKey, maxPerMinute, methods = 'POST, OPTIONS') {
+  const corsHeaders = buildCorsHeaders(request, methods);
   if (!isAllowedOrigin(request)) {
     return new Response(
-      JSON.stringify({ ok: false, error: 'Forbidden: unauthorized origin' }),
+      JSON.stringify({
+        ok: false,
+        error: 'Forbidden: unauthorized origin',
+        hint: 'Requests must originate from the same Worker host or localhost.',
+      }),
       {
         status: 403,
-        headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
       }
     );
   }
@@ -223,13 +238,14 @@ function guardProxySecurity(request, bucketKey, maxPerMinute) {
         JSON.stringify({
           ok: false,
           error: 'Rate limit exceeded. Try again shortly.',
+          hint: 'Wait 60 seconds before retrying.',
         }),
         {
           status: 429,
           headers: {
             'Content-Type': 'application/json',
             'Retry-After': '60',
-            ...CORS_HEADERS,
+            ...corsHeaders,
           },
         }
       );
@@ -240,27 +256,41 @@ function guardProxySecurity(request, bucketKey, maxPerMinute) {
 }
 
 async function handleProxyRequest(request, validator, { bucketKey = 'proxy', maxPerMinute = 60 } = {}) {
+  const corsHeaders = buildCorsHeaders(request, 'POST, OPTIONS');
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    if (!isAllowedOrigin(request)) {
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Forbidden: unauthorized origin', hint: 'Origin not allowed.' }),
+        { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+      );
+    }
+    return new Response(null, { status: 204, headers: corsHeaders });
   }
   if (request.method !== 'POST') {
-    return new Response(JSON.stringify({ error: 'Method not allowed' }), {
-      status: 405,
-      headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
-    });
+    return new Response(
+      JSON.stringify({ ok: false, error: 'Method not allowed', hint: 'Use POST.' }),
+      {
+        status: 405,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      }
+    );
   }
 
-  const securityError = guardProxySecurity(request, bucketKey, maxPerMinute);
+  const securityError = guardProxySecurity(request, bucketKey, maxPerMinute, 'POST, OPTIONS');
   if (securityError) return securityError;
 
   try {
     const { tooLarge, data } = await readJsonWithSizeLimit(request);
     if (tooLarge) {
       return new Response(
-        JSON.stringify({ ok: false, error: 'Payload too large (max 32KB)' }),
+        JSON.stringify({
+          ok: false,
+          error: 'Payload too large (max 32KB)',
+          hint: 'Reduce request body size below 32KB.',
+        }),
         {
           status: 413,
-          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
         }
       );
     }
@@ -268,10 +298,14 @@ async function handleProxyRequest(request, validator, { bucketKey = 'proxy', max
 
     if (typeof targetUrl !== 'string' || !validator(targetUrl)) {
       return new Response(
-        JSON.stringify({ error: 'Forbidden: targetUrl is not in proxy allowlist' }),
+        JSON.stringify({
+          ok: false,
+          error: 'Forbidden: targetUrl is not in proxy allowlist',
+          hint: 'Only approved HTTPS endpoints are allowed.',
+        }),
         {
           status: 403,
-          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
         }
       );
     }
@@ -288,7 +322,7 @@ async function handleProxyRequest(request, validator, { bucketKey = 'proxy', max
           : undefined,
     });
 
-    const responseHeaders = new Headers(CORS_HEADERS);
+    const responseHeaders = new Headers(corsHeaders);
     const contentType =
       upstreamRes.headers.get('content-type') || 'application/json';
     responseHeaders.set('Content-Type', contentType);
@@ -305,37 +339,55 @@ async function handleProxyRequest(request, validator, { bucketKey = 'proxy', max
     });
   } catch (err) {
     return new Response(
-      JSON.stringify({ error: err?.message || 'Proxy request failed' }),
+      JSON.stringify({
+        ok: false,
+        error: err?.message || 'Proxy request failed',
+        hint: 'Upstream service may be temporarily unavailable.',
+      }),
       {
         status: 502,
-        headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
       }
     );
   }
 }
 
 async function handleArticlesProxyRequest(request) {
+  const corsHeaders = buildCorsHeaders(request, 'POST, OPTIONS');
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    if (!isAllowedOrigin(request)) {
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Forbidden: unauthorized origin', hint: 'Origin not allowed.' }),
+        { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+      );
+    }
+    return new Response(null, { status: 204, headers: corsHeaders });
   }
   if (request.method !== 'POST') {
-    return new Response(JSON.stringify({ error: 'Method not allowed' }), {
-      status: 405,
-      headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
-    });
+    return new Response(
+      JSON.stringify({ ok: false, error: 'Method not allowed', hint: 'Use POST.' }),
+      {
+        status: 405,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      }
+    );
   }
 
-  const securityError = guardProxySecurity(request, 'articles-proxy', 60);
+  const securityError = guardProxySecurity(request, 'articles-proxy', 60, 'POST, OPTIONS');
   if (securityError) return securityError;
 
   try {
     const { tooLarge, data } = await readJsonWithSizeLimit(request);
     if (tooLarge) {
       return new Response(
-        JSON.stringify({ ok: false, error: 'Payload too large (max 32KB)' }),
+        JSON.stringify({
+          ok: false,
+          error: 'Payload too large (max 32KB)',
+          hint: 'Reduce request body size below 32KB.',
+        }),
         {
           status: 413,
-          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
         }
       );
     }
@@ -353,11 +405,13 @@ async function handleArticlesProxyRequest(request) {
     ) {
       return new Response(
         JSON.stringify({
+          ok: false,
           error: 'Forbidden: targetUrl is blocked or not in articles allowlist',
+          hint: 'Only public HTTPS article feeds are permitted.',
         }),
         {
           status: 403,
-          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
         }
       );
     }
@@ -413,7 +467,7 @@ async function handleArticlesProxyRequest(request) {
       clearTimeout(timeoutId);
     }
 
-    const responseHeaders = new Headers(CORS_HEADERS);
+    const responseHeaders = new Headers(corsHeaders);
     const etag = upstreamRes.headers.get('etag');
     if (etag) responseHeaders.set('ETag', etag);
 
@@ -452,40 +506,49 @@ async function handleArticlesProxyRequest(request) {
     const isTimeout = err?.name === 'AbortError';
     return new Response(
       JSON.stringify({
+        ok: false,
         error: isTimeout
           ? 'Upstream article source timed out after 8s'
           : err?.message || 'Articles proxy request failed',
+        hint: 'Check upstream feed availability and try again.',
       }),
       {
         status: isTimeout ? 504 : 502,
-        headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
       }
     );
   }
 }
 
 async function handleArticleReaderRequest(request) {
+  const corsHeaders = buildCorsHeaders(request, 'POST, OPTIONS');
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    if (!isAllowedOrigin(request)) {
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Forbidden: unauthorized origin', hint: 'Origin not allowed.' }),
+        { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+      );
+    }
+    return new Response(null, { status: 204, headers: corsHeaders });
   }
   if (request.method !== 'POST') {
-    return new Response(JSON.stringify({ ok: false, reason: 'Method not allowed' }), {
+    return new Response(JSON.stringify({ ok: false, error: 'Method not allowed', reason: 'Method not allowed' }), {
       status: 405,
-      headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
   }
 
-  const securityError = guardProxySecurity(request, 'article-reader', 30);
+  const securityError = guardProxySecurity(request, 'article-reader', 30, 'POST, OPTIONS');
   if (securityError) return securityError;
 
   try {
     const { tooLarge, data } = await readJsonWithSizeLimit(request);
     if (tooLarge) {
       return new Response(
-        JSON.stringify({ ok: false, error: 'Payload too large (max 32KB)' }),
+        JSON.stringify({ ok: false, error: 'Payload too large (max 32KB)', hint: 'Reduce request size.' }),
         {
           status: 413,
-          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
         }
       );
     }
@@ -494,11 +557,13 @@ async function handleArticleReaderRequest(request) {
       return new Response(
         JSON.stringify({
           ok: false,
+          error: 'Forbidden: URL must be a public https:// address',
           reason: 'Forbidden: URL must be a public https:// address',
+          hint: 'Private, loopback, and non-HTTPS URLs are blocked.',
         }),
         {
           status: 403,
-          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
         }
       );
     }
@@ -531,7 +596,7 @@ async function handleArticleReaderRequest(request) {
         }),
         {
           status: 200,
-          headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
         }
       );
     }
@@ -541,7 +606,7 @@ async function handleArticleReaderRequest(request) {
 
     return new Response(JSON.stringify(extracted), {
       status: 200,
-      headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
   } catch (err) {
     return new Response(
@@ -554,15 +619,64 @@ async function handleArticleReaderRequest(request) {
       }),
       {
         status: 200,
-        headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
       }
     );
   }
 }
 
+async function handleResearchRoute(request, pathname, env) {
+  const corsHeaders = buildCorsHeaders(request, 'GET, OPTIONS');
+  if (request.method === 'OPTIONS') {
+    if (!isAllowedOrigin(request)) {
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Forbidden: unauthorized origin', hint: 'Origin not allowed.' }),
+        { status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+      );
+    }
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+  if (request.method !== 'GET') {
+    return new Response(
+      JSON.stringify({ ok: false, error: 'Method not allowed', hint: 'Use GET.' }),
+      {
+        status: 405,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      }
+    );
+  }
+
+  const securityError = guardProxySecurity(request, 'research', 60, 'GET, OPTIONS');
+  if (securityError) return securityError;
+
+  if (pathname === '/api/research/search') {
+    return handleResearchSearch(request, corsHeaders, env);
+  }
+  if (pathname === '/api/research/resolve') {
+    return handleResearchResolve(request, corsHeaders);
+  }
+  if (pathname === '/api/research/fulltext') {
+    return handleResearchFulltext(request, {
+      corsHeaders,
+      isPrivateHostFn: isPrivateOrBlockedHost,
+    });
+  }
+  return new Response(
+    JSON.stringify({ ok: false, error: 'Not found', hint: 'Unknown research endpoint.' }),
+    {
+      status: 404,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    }
+  );
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname.startsWith('/api/research/')) {
+      return handleResearchRoute(request, url.pathname, env);
+    }
 
     if (url.pathname === '/api/x-proxy') {
       return handleProxyRequest(

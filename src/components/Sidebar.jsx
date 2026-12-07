@@ -12,6 +12,7 @@ export default function Sidebar({
   aiProvider,
   onOpenSettings,
   onOpenExplore,
+  onOpenShortcuts,
 }) {
   const activeProviderMeta =
     AI_PROVIDERS.find((p) => p.id === aiProvider) || AI_PROVIDERS[0];
@@ -101,7 +102,7 @@ export default function Sidebar({
             className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             <Compass className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-            <span className="truncate">Explore News &amp; Papers</span>
+            <span className="truncate">AI Labs &amp; More</span>
           </button>
         </div>
       </nav>
@@ -132,6 +133,18 @@ export default function Sidebar({
             <Settings className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             Settings &amp; Sources
           </button>
+          {onOpenShortcuts && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenShortcuts();
+                onCloseMobile();
+              }}
+              className="mt-1.5 w-full text-center text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] py-1 cursor-pointer"
+            >
+              Keyboard Shortcuts (?)
+            </button>
+          )}
         </div>
       </div>
     </div>

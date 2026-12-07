@@ -1,20 +1,24 @@
-const DB_NAME = 'ai_tech_intel_articles_db';
-const DB_VERSION = 2;
+﻿const DB_NAME = 'ai_tech_intel_articles_db';
+const DB_VERSION = 7;
 const ARTICLES_STORE = 'articles';
 const CHECKPOINTS_STORE = 'syncCheckpoints';
-const SKILLS_STORE = 'skills';
-const LEARNING_LOG_STORE = 'learningLog';
-const GOALS_STORE = 'goals';
-const DEMAND_SNAPSHOTS_STORE = 'skillDemandSnapshots';
+const SEEN_JOBS_STORE = 'seenJobs';
+const RESEARCH_PAPERS_STORE = 'researchPapers';
+const HIGHLIGHTS_STORE = 'highlights';
+const OBSOLETE_PERSONAL_STORES = [
+  'skills',
+  'learningLog',
+  'goals',
+  'skillDemandSnapshots',
+  'applications',
+  'practiceCards',
+];
 
 const memoryArticles = new Map();
 const memoryCheckpoints = new Map();
-const memoryStores = {
-  [SKILLS_STORE]: new Map(),
-  [LEARNING_LOG_STORE]: new Map(),
-  [GOALS_STORE]: new Map(),
-  [DEMAND_SNAPSHOTS_STORE]: new Map(),
-};
+const memorySeenJobs = new Map();
+const memoryResearchPapers = new Map();
+const memoryHighlights = new Map();
 
 function hasIndexedDB() {
   return typeof indexedDB !== 'undefined';
@@ -40,25 +44,27 @@ function openDb() {
       if (!db.objectStoreNames.contains(CHECKPOINTS_STORE)) {
         db.createObjectStore(CHECKPOINTS_STORE, { keyPath: 'sourceId' });
       }
-      if (!db.objectStoreNames.contains(SKILLS_STORE)) {
-        db.createObjectStore(SKILLS_STORE, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(SEEN_JOBS_STORE)) {
+        const seenStore = db.createObjectStore(SEEN_JOBS_STORE, { keyPath: 'id' });
+        seenStore.createIndex('seenAt', 'seenAt', { unique: false });
       }
-      if (!db.objectStoreNames.contains(LEARNING_LOG_STORE)) {
-        const logStore = db.createObjectStore(LEARNING_LOG_STORE, { keyPath: 'id' });
-        logStore.createIndex('date', 'date', { unique: false });
-        logStore.createIndex('skillIds', 'skillIds', {
-          unique: false,
-          multiEntry: true,
-        });
-      }
-      if (!db.objectStoreNames.contains(GOALS_STORE)) {
-        db.createObjectStore(GOALS_STORE, { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains(DEMAND_SNAPSHOTS_STORE)) {
-        const snapStore = db.createObjectStore(DEMAND_SNAPSHOTS_STORE, {
+      if (!db.objectStoreNames.contains(RESEARCH_PAPERS_STORE)) {
+        const paperStore = db.createObjectStore(RESEARCH_PAPERS_STORE, {
           keyPath: 'id',
         });
-        snapStore.createIndex('capturedAt', 'capturedAt', { unique: false });
+        paperStore.createIndex('savedAt', 'savedAt', { unique: false });
+        paperStore.createIndex('lastOpenedAt', 'lastOpenedAt', { unique: false });
+        paperStore.createIndex('tags', 'tags', { unique: false, multiEntry: true });
+      }
+      if (!db.objectStoreNames.contains(HIGHLIGHTS_STORE)) {
+        const hlStore = db.createObjectStore(HIGHLIGHTS_STORE, { keyPath: 'id' });
+        hlStore.createIndex('paperId', 'paperId', { unique: false });
+        hlStore.createIndex('createdAt', 'createdAt', { unique: false });
+      }
+      for (const obsolete of OBSOLETE_PERSONAL_STORES) {
+        if (db.objectStoreNames.contains(obsolete)) {
+          db.deleteObjectStore(obsolete);
+        }
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -219,6 +225,193 @@ export async function saveSyncCheckpoint(checkpoint) {
   });
   db.close();
 }
+export async function saveResearchPaper(paper) {
+  if (!paper?.id) return null;
+  const nowIso = new Date().toISOString();
+  const existing = await getResearchPaper(paper.id);
+  const record = {
+    ...existing,
+    ...paper,
+    tags: Array.isArray(paper.tags) ? paper.tags : existing?.tags || [],
+    progress:
+      typeof paper.progress === 'number' ? paper.progress : existing?.progress ?? 0,
+    savedAt: existing?.savedAt || paper.savedAt || nowIso,
+    lastOpenedAt: paper.lastOpenedAt || existing?.lastOpenedAt || nowIso,
+  };
+
+  const db = await openDb().catch(() => null);
+  if (!db) {
+    memoryResearchPapers.set(record.id, record);
+    return record;
+  }
+  const tx = db.transaction(RESEARCH_PAPERS_STORE, 'readwrite');
+  tx.objectStore(RESEARCH_PAPERS_STORE).put(record);
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+  return record;
+}
+
+export async function getResearchPaper(paperId) {
+  if (!paperId) return null;
+  const db = await openDb().catch(() => null);
+  if (!db) return memoryResearchPapers.get(paperId) || null;
+  const tx = db.transaction(RESEARCH_PAPERS_STORE, 'readonly');
+  const row = await reqToPromise(tx.objectStore(RESEARCH_PAPERS_STORE).get(paperId));
+  db.close();
+  return row || null;
+}
+
+export async function getAllResearchPapers() {
+  const db = await openDb().catch(() => null);
+  if (!db) return Array.from(memoryResearchPapers.values());
+  const tx = db.transaction(RESEARCH_PAPERS_STORE, 'readonly');
+  const rows = await reqToPromise(tx.objectStore(RESEARCH_PAPERS_STORE).getAll());
+  db.close();
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function deleteResearchPaper(paperId) {
+  if (!paperId) return;
+  const db = await openDb().catch(() => null);
+  if (!db) {
+    memoryResearchPapers.delete(paperId);
+    return;
+  }
+  const tx = db.transaction(RESEARCH_PAPERS_STORE, 'readwrite');
+  tx.objectStore(RESEARCH_PAPERS_STORE).delete(paperId);
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+export async function updatePaperProgress(paperId, progress, lastOpenedAt = new Date().toISOString()) {
+  const existing = await getResearchPaper(paperId);
+  if (!existing) return null;
+  const clamped = Math.max(0, Math.min(100, Math.round(Number(progress) || 0)));
+  return saveResearchPaper({
+    ...existing,
+    progress: clamped,
+    lastOpenedAt,
+  });
+}
+
+export async function updatePaperTags(paperId, tags = []) {
+  const existing = await getResearchPaper(paperId);
+  if (!existing) return null;
+  const cleanTags = Array.from(
+    new Set((tags || []).map((t) => String(t).trim()).filter(Boolean))
+  );
+  return saveResearchPaper({
+    ...existing,
+    tags: cleanTags,
+  });
+}
+
+export async function upsertResearchPapers(papers = []) {
+  for (const p of papers || []) {
+    if (p?.id) await saveResearchPaper(p);
+  }
+}
+
+export async function saveHighlight(highlight) {
+  if (!highlight?.id || !highlight?.paperId) return null;
+  const record = {
+    color: 'cyan',
+    note: '',
+    anchor: { sectionTitle: '', snippetPrefix: '' },
+    createdAt: new Date().toISOString(),
+    ...highlight,
+  };
+  const db = await openDb().catch(() => null);
+  if (!db) {
+    memoryHighlights.set(record.id, record);
+    return record;
+  }
+  const tx = db.transaction(HIGHLIGHTS_STORE, 'readwrite');
+  tx.objectStore(HIGHLIGHTS_STORE).put(record);
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+  return record;
+}
+
+export async function getHighlightsForPaper(paperId) {
+  if (!paperId) return [];
+  const db = await openDb().catch(() => null);
+  if (!db) {
+    return Array.from(memoryHighlights.values()).filter((h) => h.paperId === paperId);
+  }
+  const tx = db.transaction(HIGHLIGHTS_STORE, 'readonly');
+  const idx = tx.objectStore(HIGHLIGHTS_STORE).index('paperId');
+  const rows = await reqToPromise(idx.getAll(paperId));
+  db.close();
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function getAllHighlights() {
+  const db = await openDb().catch(() => null);
+  if (!db) return Array.from(memoryHighlights.values());
+  const tx = db.transaction(HIGHLIGHTS_STORE, 'readonly');
+  const rows = await reqToPromise(tx.objectStore(HIGHLIGHTS_STORE).getAll());
+  db.close();
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function updateHighlightNote(id, note) {
+  if (!id) return null;
+  const db = await openDb().catch(() => null);
+  if (!db) {
+    const existing = memoryHighlights.get(id);
+    if (!existing) return null;
+    const updated = { ...existing, note: String(note || '') };
+    memoryHighlights.set(id, updated);
+    return updated;
+  }
+  const tx = db.transaction(HIGHLIGHTS_STORE, 'readwrite');
+  const store = tx.objectStore(HIGHLIGHTS_STORE);
+  const existing = await reqToPromise(store.get(id));
+  if (!existing) {
+    db.close();
+    return null;
+  }
+  const updated = { ...existing, note: String(note || '') };
+  store.put(updated);
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+  return updated;
+}
+
+export async function deleteHighlight(id) {
+  if (!id) return;
+  const db = await openDb().catch(() => null);
+  if (!db) {
+    memoryHighlights.delete(id);
+    return;
+  }
+  const tx = db.transaction(HIGHLIGHTS_STORE, 'readwrite');
+  tx.objectStore(HIGHLIGHTS_STORE).delete(id);
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+export async function upsertHighlights(list = []) {
+  for (const hl of list || []) {
+    if (hl?.id && hl?.paperId) await saveHighlight(hl);
+  }
+}
 
 export async function clearArticlesDB() {
   const db = await openDb().catch(() => null);
@@ -234,72 +427,61 @@ export async function clearArticlesDB() {
   });
   db.close();
 }
+const THIRTY_DAYS_MS = 30 * 24 * 3600 * 1000;
 
-async function getAllFromStore(storeName) {
+export async function getAllSeenJobIds(nowMs = Date.now()) {
+  const cutoff = nowMs - THIRTY_DAYS_MS;
   const db = await openDb().catch(() => null);
   if (!db) {
-    return Array.from(memoryStores[storeName]?.values() || []);
-  }
-  const tx = db.transaction(storeName, 'readonly');
-  const all = await reqToPromise(tx.objectStore(storeName).getAll());
-  db.close();
-  return Array.isArray(all) ? all : [];
-}
-
-async function putManyInStore(storeName, items = []) {
-  const list = Array.isArray(items) ? items.filter((x) => x && x.id) : [];
-  if (list.length === 0) return [];
-  const db = await openDb().catch(() => null);
-  if (!db) {
-    for (const item of list) {
-      memoryStores[storeName].set(item.id, item);
+    const valid = new Set();
+    for (const [id, seenAt] of memorySeenJobs.entries()) {
+      if (seenAt >= cutoff) valid.add(id);
+      else memorySeenJobs.delete(id);
     }
-    return list;
+    return valid;
   }
-  const tx = db.transaction(storeName, 'readwrite');
-  const store = tx.objectStore(storeName);
-  for (const item of list) store.put(item);
-  await new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+
+  const tx = db.transaction(SEEN_JOBS_STORE, 'readonly');
+  const rows = await reqToPromise(tx.objectStore(SEEN_JOBS_STORE).getAll());
   db.close();
-  return list;
+
+  const valid = new Set();
+  for (const row of rows || []) {
+    if (row?.id && (row.seenAt || 0) >= cutoff) {
+      valid.add(row.id);
+    }
+  }
+  return valid;
 }
 
-async function deleteFromStore(storeName, id) {
-  if (!id) return;
+export async function markJobsAsSeen(jobIds = [], nowMs = Date.now()) {
+  const cleanIds = Array.from(new Set((jobIds || []).filter(Boolean)));
+  if (cleanIds.length === 0) return;
+
+  const cutoff = nowMs - THIRTY_DAYS_MS;
   const db = await openDb().catch(() => null);
   if (!db) {
-    memoryStores[storeName]?.delete(id);
+    for (const id of cleanIds) memorySeenJobs.set(id, nowMs);
+    for (const [id, ts] of memorySeenJobs.entries()) {
+      if (ts < cutoff) memorySeenJobs.delete(id);
+    }
     return;
   }
-  const tx = db.transaction(storeName, 'readwrite');
-  tx.objectStore(storeName).delete(id);
+
+  const tx = db.transaction(SEEN_JOBS_STORE, 'readwrite');
+  const store = tx.objectStore(SEEN_JOBS_STORE);
+  const existing = await reqToPromise(store.getAll()).catch(() => []);
+  for (const row of existing || []) {
+    if (row?.id && (row.seenAt || 0) < cutoff) {
+      store.delete(row.id);
+    }
+  }
+  for (const id of cleanIds) {
+    store.put({ id, seenAt: nowMs });
+  }
   await new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
   db.close();
 }
-
-export const getAllSkills = () => getAllFromStore(SKILLS_STORE);
-export const upsertSkill = async (skill) => (await putManyInStore(SKILLS_STORE, [skill]))[0];
-export const upsertSkills = (skills) => putManyInStore(SKILLS_STORE, skills);
-export const deleteSkill = (id) => deleteFromStore(SKILLS_STORE, id);
-
-export const getAllLearningLogs = () => getAllFromStore(LEARNING_LOG_STORE);
-export const upsertLearningLog = async (entry) =>
-  (await putManyInStore(LEARNING_LOG_STORE, [entry]))[0];
-export const upsertLearningLogs = (entries) => putManyInStore(LEARNING_LOG_STORE, entries);
-export const deleteLearningLog = (id) => deleteFromStore(LEARNING_LOG_STORE, id);
-
-export const getAllGoals = () => getAllFromStore(GOALS_STORE);
-export const upsertGoal = async (goal) => (await putManyInStore(GOALS_STORE, [goal]))[0];
-export const upsertGoals = (goals) => putManyInStore(GOALS_STORE, goals);
-export const deleteGoal = (id) => deleteFromStore(GOALS_STORE, id);
-
-export const getAllDemandSnapshots = () => getAllFromStore(DEMAND_SNAPSHOTS_STORE);
-export const saveDemandSnapshot = async (snapshot) =>
-  (await putManyInStore(DEMAND_SNAPSHOTS_STORE, [snapshot]))[0];
-

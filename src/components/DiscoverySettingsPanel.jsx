@@ -434,7 +434,7 @@ export default function DiscoverySettingsPanel({
             ['freshness', 'Freshness'],
             ['popularity', 'Popularity'],
             ['credibility', 'Credibility'],
-            ['corroboration', 'Corroboration'],
+            ['corroboration', 'Multi-source coverage'],
           ].map(([key, label]) => {
             const rawVal = Math.round(
               ((discovery.rankingWeights?.[key] ?? DEFAULT_RANKING_WEIGHTS[key]) || 0) *

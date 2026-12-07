@@ -17,14 +17,31 @@ import {
   ListTree,
   ChevronDown,
   ChevronUp,
-  CheckCircle2,
-  X,
+  Volume2,
+  Play,
+  Pause,
+  Square,
+  Highlighter,
+  MessageSquareText,
+  Send,
+  Code2,
+  Layers,
 } from 'lucide-react';
+import { answerQuestionFromText } from '../services/readerQa';
+import {
+  findGithubRepoUrls,
+  generatePaperBreakdown,
+  isResearchPaperItem,
+  loadPaperBreakdownCache,
+} from '../utils/paperHelpers';
+import {
+  loadOfflineReaderArticle,
+  saveOfflineReaderArticle,
+} from '../utils/offlineReaderCache';
 import {
   generateEasySummary,
   loadEasySummaryCache,
 } from '../utils/easySummarizer';
-import { matchSkillsFromText } from '../data/skillTaxonomy';
 import {
   extractH2Headings,
   formatArticleWithFreeLlm,
@@ -232,8 +249,8 @@ export default function ArticleReaderView({
   settings,
   isBookmarked = false,
   onToggleBookmark,
-  skills = [],
-  onMarkAsLearned,
+  savedHighlights = [],
+  onAddHighlight,
 }) {
   const [loading, setLoading] = useState(false);
   const [extracted, setExtracted] = useState(null);
@@ -250,23 +267,49 @@ export default function ArticleReaderView({
 
   const [summary, setSummary] = useState(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
-  const [learnModalOpen, setLearnModalOpen] = useState(false);
-  const [learnTopic, setLearnTopic] = useState('');
-  const [learnMinutes, setLearnMinutes] = useState(15);
-  const [learnNote, setLearnNote] = useState('');
-  const [learnSkillIds, setLearnSkillIds] = useState([]);
-  const [markedLearnedDone, setMarkedLearnedDone] = useState(false);
+  const [speechState, setSpeechState] = useState('idle'); // 'idle' | 'playing' | 'paused'
+  const [speechRate, setSpeechRate] = useState(1);
+  const [selectedQuote, setSelectedQuote] = useState('');
+  const [qaOpen, setQaOpen] = useState(false);
+  const [qaQuestion, setQaQuestion] = useState('');
+  const [qaAnswer, setQaAnswer] = useState(null);
+  const [qaLoading, setQaLoading] = useState(false);
+  const [paperBreakdown, setPaperBreakdown] = useState(null);
+  const [breakdownLoading, setBreakdownLoading] = useState(false);
   const scrollContainerRef = useRef(null);
+
+  const stopSpeech = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeechState('idle');
+  };
 
   useEffect(() => {
     if (!article) return;
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      const isTyping =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        document.activeElement?.isContentEditable;
+
+      if (e.key === 'Escape') {
+        stopSpeech();
+        onClose?.();
+        return;
+      }
+      if (!isTyping && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        handleTogglePlayPause();
+      }
     };
     window.addEventListener('keydown', onKey);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
+      stopSpeech();
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prevOverflow;
     };
@@ -280,8 +323,12 @@ export default function ArticleReaderView({
     setPexelsFallbackUrl(null);
     setScrollProgress(0);
     setViewMode('formatted');
-    setLearnModalOpen(false);
-    setMarkedLearnedDone(false);
+    setSelectedQuote('');
+    setQaOpen(false);
+    setQaQuestion('');
+    setQaAnswer(null);
+    setPaperBreakdown(loadPaperBreakdownCache(article.url));
+    stopSpeech();
 
     const cachedFormatted = loadFormattedArticleCache(article);
     setFormattedData(cachedFormatted || null);
@@ -294,7 +341,17 @@ export default function ArticleReaderView({
     });
     setSummary(cachedSummary || null);
 
-    const cachedReader = loadReaderCache(article.url);
+    if (typeof article.markdown === 'string' && article.markdown.trim()) {
+      setExtracted({
+        markdown: article.markdown,
+        title: article.title,
+        byline: article.publisher || article.source || '',
+      });
+      setLoading(false);
+      return;
+    }
+
+    const cachedReader = loadReaderCache(article.url) || loadOfflineReaderArticle(article.url);
     if (cachedReader && typeof cachedReader.markdown === 'string') {
       setExtracted(cachedReader);
       setLoading(false);
@@ -315,6 +372,7 @@ export default function ArticleReaderView({
         if (cancelled) return;
         if (data?.ok && data.article?.markdown) {
           saveReaderCache(article.url, data.article);
+          saveOfflineReaderArticle(article.url, data.article);
           setExtracted(data.article);
         } else {
           setExtractError(
@@ -710,36 +768,92 @@ export default function ArticleReaderView({
     URL.revokeObjectURL(url);
   };
 
-  const handleOpenMarkLearned = () => {
-    const autoMatched = matchSkillsFromText(
-      `${displayTitle} ${activeMarkdown.slice(0, 1500)}`
-    ).map((m) => m.id);
-    setLearnTopic(displayTitle);
-    setLearnMinutes(15);
-    setLearnNote('');
-    setLearnSkillIds(autoMatched);
-    setLearnModalOpen(true);
+  const handleStartListen = (rateOverride = speechRate) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const rawText = summary
+      ? `${displayTitle}. ${summary.tldr || ''} ${(summary.bullets || []).join('. ')}`
+      : `${displayTitle}. ${(activeMarkdown || excerptFallback || '').replace(/[#*_`>\[\]()]/g, ' ')}`;
+    const cleanText = rawText.replace(/\s+/g, ' ').trim().slice(0, 12000);
+    if (!cleanText) return;
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.rate = rateOverride;
+    utterance.onend = () => setSpeechState('idle');
+    utterance.onerror = () => setSpeechState('idle');
+    window.speechSynthesis.speak(utterance);
+    setSpeechState('playing');
   };
 
-  const handleSaveMarkLearned = async (e) => {
-    e.preventDefault();
-    if (!learnTopic.trim()) return;
-    await onMarkAsLearned?.({
-      id: `log-${Date.now()}`,
-      topic: learnTopic.trim(),
-      sourceType:
-        article.sourceType === 'Research Preprint' ||
-        String(article.url || '').includes('arxiv.org')
-          ? 'paper'
-          : 'article',
-      sourceUrl: article.url,
-      skillIds: learnSkillIds,
-      minutesSpent: Math.max(1, Number(learnMinutes) || 15),
-      note: learnNote.trim(),
-      date: new Date().toISOString().slice(0, 10),
-    });
-    setLearnModalOpen(false);
-    setMarkedLearnedDone(true);
+  const handleTogglePlayPause = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (speechState === 'playing') {
+      window.speechSynthesis.pause();
+      setSpeechState('paused');
+    } else if (speechState === 'paused') {
+      window.speechSynthesis.resume();
+      setSpeechState('playing');
+    } else {
+      handleStartListen();
+    }
+  };
+
+  const handleSelectionCheck = () => {
+    const sel = window.getSelection?.()?.toString().trim() || '';
+    setSelectedQuote(sel.length >= 8 ? sel.slice(0, 400) : '');
+  };
+
+  const handleSaveHighlight = () => {
+    if (!selectedQuote) return;
+    onAddHighlight?.(
+      {
+        id: article.id || article.url,
+        title: displayTitle,
+        url: article.url,
+        source: article.publisher || article.source || 'Article',
+        publishedAt: article.publishedAt,
+        timestamp: article.timestamp || Date.now(),
+      },
+      selectedQuote
+    );
+    window.getSelection?.()?.removeAllRanges();
+    setSelectedQuote('');
+  };
+
+  const handleAskPage = async (questionText) => {
+    const q = (questionText || qaQuestion).trim();
+    if (!q) return;
+    setQaQuestion(q);
+    setQaLoading(true);
+    try {
+      const res = await answerQuestionFromText({
+        question: q,
+        title: displayTitle,
+        text: activeMarkdown || excerptFallback || '',
+        settings,
+      });
+      setQaAnswer(res);
+    } finally {
+      setQaLoading(false);
+    }
+  };
+
+  const handleTogglePaperBreakdown = async () => {
+    if (paperBreakdown) {
+      setPaperBreakdown(null);
+      return;
+    }
+    setBreakdownLoading(true);
+    try {
+      const res = await generatePaperBreakdown({
+        paper: article,
+        text: activeMarkdown || excerptFallback || '',
+        settings,
+      });
+      setPaperBreakdown(res);
+    } finally {
+      setBreakdownLoading(false);
+    }
   };
 
   const handleToggleSummary = async () => {
@@ -913,17 +1027,18 @@ export default function ArticleReaderView({
               Easy Summary
             </button>
 
-            {onMarkAsLearned && (
+            {isResearchPaperItem(article) && (
               <button
                 type="button"
-                onClick={handleOpenMarkLearned}
+                onClick={handleTogglePaperBreakdown}
+                disabled={breakdownLoading}
                 className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer"
                 style={
-                  markedLearnedDone
+                  paperBreakdown
                     ? {
-                        backgroundColor: 'rgba(16, 185, 129, 0.14)',
-                        borderColor: 'rgba(16, 185, 129, 0.4)',
-                        color: '#10b981',
+                        backgroundColor: 'var(--accent-soft)',
+                        borderColor: 'var(--accent-primary)',
+                        color: 'var(--text-primary)',
                       }
                     : {
                         backgroundColor: 'var(--bg-surface)',
@@ -932,10 +1047,77 @@ export default function ArticleReaderView({
                       }
                 }
               >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {markedLearnedDone ? 'Learned' : 'Mark as Learned'}
+                {breakdownLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Layers className="h-3.5 w-3.5" />
+                )}
+                Paper Breakdown
               </button>
             )}
+
+            {(() => {
+              const repos = findGithubRepoUrls(
+                `${article?.abstract || ''} ${article?.description || ''} ${activeMarkdown || ''}`
+              );
+              if (repos.length === 0) return null;
+              return (
+                <a
+                  href={repos[0]}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300"
+                >
+                  <Code2 className="h-3.5 w-3.5" />
+                  Open Repo &rarr;
+                </a>
+              );
+            })()}
+
+            <button
+              type="button"
+              onClick={() => setQaOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer"
+              style={
+                qaOpen
+                  ? {
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-primary)',
+                      color: 'var(--text-primary)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }
+              }
+            >
+              <MessageSquareText className="h-3.5 w-3.5" />
+              Ask this page
+            </button>
+
+            <button
+              type="button"
+              onClick={() => (speechState === 'idle' ? handleStartListen() : stopSpeech())}
+              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer"
+              style={
+                speechState !== 'idle'
+                  ? {
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-primary)',
+                      color: 'var(--text-primary)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }
+              }
+              title="Read aloud ($0 browser speech)"
+            >
+              <Volume2 className="h-3.5 w-3.5" />
+              {speechState === 'idle' ? 'Listen' : 'Listening'}
+            </button>
 
             <button
               type="button"
@@ -1027,6 +1209,121 @@ export default function ArticleReaderView({
           className="flex-1 overflow-y-auto drawer-scroll-contain"
         >
           <article className="max-w-[70ch] mx-auto px-4 sm:px-6 py-8">
+            {/* Collapsible Ask This Page Q&A */}
+            {qaOpen && (
+              <section className="mb-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                    <MessageSquareText className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                    Ask this page (strictly grounded)
+                  </div>
+                  {qaAnswer && (
+                    <VerifiedFactBadge
+                      score={100}
+                      breakdown="Grounded strictly in extracted page text"
+                      enabled
+                    />
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(article?.isJobDescription
+                    ? [
+                        'Must-have skills',
+                        'Role responsibilities',
+                        'Location & experience details',
+                      ]
+                    : [
+                        'Key takeaways',
+                        'Technical stack & numbers',
+                        'Limitations or caveats',
+                      ]
+                  ).map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => handleAskPage(chip)}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleAskPage(qaQuestion);
+                  }}
+                  className="flex gap-2"
+                >
+                  <input
+                    type="text"
+                    value={qaQuestion}
+                    onChange={(e) => setQaQuestion(e.target.value)}
+                    placeholder="Ask a question about this article or job..."
+                    className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={qaLoading}
+                    className="inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    style={{
+                      backgroundColor: 'var(--accent-primary)',
+                      color: 'var(--accent-primary-fg)',
+                    }}
+                  >
+                    {qaLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    Ask
+                  </button>
+                </form>
+
+                {qaAnswer?.answer && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
+                    {qaAnswer.answer}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {paperBreakdown && (
+              <section className="mb-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                    <Layers className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                    4-Part Paper Breakdown
+                  </div>
+                  <VerifiedFactBadge
+                    score={100}
+                    breakdown="Structured from paper abstract and text"
+                    enabled
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+                    <div className="font-semibold text-[var(--text-primary)] mb-1">Problem</div>
+                    <p className="text-[var(--text-secondary)] leading-relaxed">{paperBreakdown.problem}</p>
+                  </div>
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+                    <div className="font-semibold text-[var(--text-primary)] mb-1">Approach</div>
+                    <p className="text-[var(--text-secondary)] leading-relaxed">{paperBreakdown.approach}</p>
+                  </div>
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+                    <div className="font-semibold text-[var(--text-primary)] mb-1">Key Result</div>
+                    <p className="text-[var(--text-secondary)] leading-relaxed">{paperBreakdown.keyResult}</p>
+                  </div>
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+                    <div className="font-semibold text-[var(--text-primary)] mb-1">Code / Resources</div>
+                    <p className="text-[var(--text-secondary)] leading-relaxed break-words">{paperBreakdown.resources}</p>
+                  </div>
+                </div>
+              </section>
+            )}
+
             {summary && (
               <div className="mb-6">
                 <EasySummaryBox
@@ -1145,7 +1442,32 @@ export default function ArticleReaderView({
                     <div className="h-48 bg-[var(--bg-surface-elevated)] rounded-xl animate-pulse w-full" />
                   </div>
                 ) : activeMarkdown ? (
-                  <div>
+                  <div
+                    onMouseUp={handleSelectionCheck}
+                    onTouchEnd={handleSelectionCheck}
+                    className="space-y-4"
+                  >
+                    {savedHighlights.length > 0 && (
+                      <div
+                        className="rounded-xl border p-3.5 space-y-2"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          borderColor: 'var(--accent-primary)',
+                        }}
+                      >
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                          <Highlighter className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+                          Saved Highlights ({savedHighlights.length})
+                        </div>
+                        <ul className="space-y-1.5 text-xs text-[var(--text-primary)]">
+                          {savedHighlights.map((q, idx) => (
+                            <li key={idx} className="leading-relaxed">
+                              &ldquo;{q}&rdquo;
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                     <ReactMarkdown
                       remarkPlugins={[remarkGfm]}
                       components={markdownComponents}
@@ -1195,136 +1517,85 @@ export default function ArticleReaderView({
           </article>
         </div>
 
-        {/* 1-Click Mark as Learned Popover Modal */}
-        {learnModalOpen && (
-          <div className="fixed inset-0 z-30 flex items-center justify-center p-4">
-            <div
-              className="fixed inset-0 bg-black/60"
-              onClick={() => setLearnModalOpen(false)}
-            />
-            <form
-              onSubmit={handleSaveMarkLearned}
-              className="relative z-10 w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3.5 shadow-2xl"
+        {/* Floating Highlight Tooltip */}
+        {selectedQuote && (
+          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40">
+            <button
+              type="button"
+              onClick={handleSaveHighlight}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold shadow-xl cursor-pointer"
+              style={{
+                backgroundColor: 'var(--accent-primary)',
+                color: 'var(--accent-primary-fg)',
+              }}
             >
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Mark as Learned
-                </h3>
+              <Highlighter className="h-3.5 w-3.5" />
+              Highlight Quote
+            </button>
+          </div>
+        )}
+
+        {/* Slim Floating Read-Aloud Audio Bar */}
+        {speechState !== 'idle' && (
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 shadow-2xl flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleTogglePlayPause}
+                aria-label={speechState === 'playing' ? 'Pause audio' : 'Resume audio'}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--accent-primary)',
+                  color: 'var(--accent-primary-fg)',
+                }}
+              >
+                {speechState === 'playing' ? (
+                  <Pause className="h-4 w-4" />
+                ) : (
+                  <Play className="h-4 w-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={stopSpeech}
+                aria-label="Stop audio"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <Square className="h-3.5 w-3.5" />
+              </button>
+              <span className="text-xs font-medium text-[var(--text-primary)]">
+                {speechState === 'paused' ? 'Paused' : 'Reading aloud'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1">
+              {[1, 1.25, 1.5].map((rate) => (
                 <button
+                  key={rate}
                   type="button"
-                  onClick={() => setLearnModalOpen(false)}
-                  className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  Topic
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={learnTopic}
-                  onChange={(e) => setLearnTopic(e.target.value)}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                    Time Spent (mins)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={learnMinutes}
-                    onChange={(e) => setLearnMinutes(e.target.value)}
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-2 text-xs tabular-nums text-[var(--text-primary)]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                    Matched Skills
-                  </label>
-                  <div className="text-xs text-[var(--text-secondary)] py-2 truncate">
-                    {learnSkillIds.length} skill(s) linked
-                  </div>
-                </div>
-              </div>
-
-              {skills.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                  {skills.map((sk) => {
-                    const active = learnSkillIds.includes(sk.id);
-                    return (
-                      <button
-                        key={sk.id}
-                        type="button"
-                        onClick={() =>
-                          setLearnSkillIds((prev) =>
-                            prev.includes(sk.id)
-                              ? prev.filter((x) => x !== sk.id)
-                              : [...prev, sk.id]
-                          )
-                        }
-                        className="rounded-lg border px-2 py-0.5 text-[11px] cursor-pointer"
-                        style={
-                          active
-                            ? {
-                                backgroundColor: 'var(--accent-soft)',
-                                borderColor: 'var(--accent-primary)',
-                                color: 'var(--text-primary)',
-                              }
-                            : {
-                                backgroundColor: 'var(--bg-surface-elevated)',
-                                borderColor: 'var(--border-subtle)',
-                                color: 'var(--text-secondary)',
-                              }
-                        }
-                      >
-                        {sk.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
-                  Takeaway Note (optional)
-                </label>
-                <input
-                  type="text"
-                  value={learnNote}
-                  onChange={(e) => setLearnNote(e.target.value)}
-                  placeholder="One key insight from this article..."
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setLearnModalOpen(false)}
-                  className="rounded-xl border border-[var(--border-subtle)] px-3.5 py-2 text-xs text-[var(--text-secondary)] cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--accent-primary)',
-                    color: 'var(--accent-primary-fg)',
+                  onClick={() => {
+                    setSpeechRate(rate);
+                    handleStartListen(rate);
                   }}
+                  className="rounded-lg px-2 py-1 text-[11px] font-semibold tabular-nums border cursor-pointer"
+                  style={
+                    speechRate === rate
+                      ? {
+                          backgroundColor: 'var(--accent-soft)',
+                          borderColor: 'var(--accent-primary)',
+                          color: 'var(--text-primary)',
+                        }
+                      : {
+                          backgroundColor: 'var(--bg-surface-elevated)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-secondary)',
+                        }
+                  }
                 >
-                  Save to Journal
+                  {rate}x
                 </button>
-              </div>
-            </form>
+              ))}
+            </div>
           </div>
         )}
       </div>

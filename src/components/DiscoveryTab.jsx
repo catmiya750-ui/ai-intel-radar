@@ -29,6 +29,12 @@ import {
 } from '../utils/easySummarizer';
 import EasySummaryBox from './EasySummaryBox';
 import VerifiedFactBadge from './VerifiedFactBadge';
+import WatchlistBar from './WatchlistBar';
+import StoryTimelineDrawer from './StoryTimelineDrawer';
+import { CardSkeleton } from './ui/Skeleton';
+import EmptyState from './ui/EmptyState';
+import { getItemWatchlistHits } from '../utils/watchlist';
+import { extractMentionedCompanies } from '../utils/companyMatcher';
 
 const SUB_TABS = [
   { id: 'all', label: 'All Articles' },
@@ -91,7 +97,12 @@ export default function DiscoveryTab({
   onToggleBookmark,
   onOpenArticle,
   onOpenSettings,
+  watchlist = [],
+  onAddWatchlistTag,
+  onRemoveWatchlistTag,
+  onSelectCompany,
 }) {
+  const [watchlistOnly, setWatchlistOnly] = useState(false);
   const [subTab, setSubTab] = useState('all');
   const [localQuery, setLocalQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -104,6 +115,7 @@ export default function DiscoveryTab({
   const [page, setPage] = useState(1);
 
   const [expandedClusterIds, setExpandedClusterIds] = useState(() => new Set());
+  const [timelineCluster, setTimelineCluster] = useState(null);
   const [summaryMap, setSummaryMap] = useState({});
   const [loadingSummaryIds, setLoadingSummaryIds] = useState(() => new Set());
 
@@ -229,6 +241,10 @@ export default function DiscoveryTab({
           a.categories || []
         ).join(' ')} ${(a.keywords || []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
+      }
+
+      if (watchlistOnly && watchlist.length > 0) {
+        if (getItemWatchlistHits(a, watchlist).length === 0) return false;
       }
 
       return true;
@@ -595,33 +611,30 @@ export default function DiscoveryTab({
       </div>
 
       {/* Article Feed */}
+      {onAddWatchlistTag && (
+        <WatchlistBar
+          watchlist={watchlist}
+          onAddTag={onAddWatchlistTag}
+          onRemoveTag={onRemoveWatchlistTag}
+          showFilterToggle
+          watchlistOnly={watchlistOnly}
+          onToggleWatchlistOnly={(next) => {
+            setWatchlistOnly(next);
+            setPage(1);
+          }}
+        />
+      )}
+
       {isInitialLoading && articles.length === 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {Array.from({ length: 6 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="rounded-xl bg-zinc-900/60 border border-zinc-800/80 p-4 h-44 animate-pulse"
-            />
-          ))}
-        </div>
+        <CardSkeleton count={6} />
       ) : pageArticles.length === 0 ? (
-        <div className="rounded-xl bg-zinc-900/60 border border-zinc-800 p-10 text-center space-y-3">
-          <Compass className="h-8 w-8 text-zinc-500 mx-auto" />
-          <div className="text-sm font-medium text-zinc-200">
-            No articles match the current filters
-          </div>
-          <p className="text-xs text-zinc-400">
-            Try syncing sources or relaxing your score/date/category filters.
-          </p>
-          <button
-            type="button"
-            onClick={() => onSyncNow?.(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3.5 py-2 text-xs font-medium text-zinc-100 cursor-pointer"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Sync Free Sources Now
-          </button>
-        </div>
+        <EmptyState
+          icon={Compass}
+          title="No articles match the current filters"
+          description="Try updating your free sources or relaxing your score, date, or category filters."
+          actionLabel={COPY.updateNow}
+          onAction={() => onSyncNow?.(true)}
+        />
       ) : (
         <div
           className={
@@ -663,6 +676,33 @@ export default function DiscoveryTab({
                       <span className="text-[11px] text-zinc-500">
                         &middot; {formatRelativeTime(article.publishedAt)}
                       </span>
+                      {onSelectCompany &&
+                        extractMentionedCompanies(
+                          `${article.title || ''} ${article.publisher || ''}`,
+                          2
+                        ).map((comp) => (
+                          <button
+                            key={`c-${comp}`}
+                            type="button"
+                            onClick={() => onSelectCompany(comp)}
+                            className="text-[10px] font-medium px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-800 hover:border-cyan-400 text-zinc-200 cursor-pointer"
+                          >
+                            {comp}
+                          </button>
+                        ))}
+                      {getItemWatchlistHits(article, watchlist).slice(0, 2).map((tag) => (
+                        <span
+                          key={tag}
+                          className="text-[10px] font-semibold px-2 py-0.5 rounded-full border"
+                          style={{
+                            backgroundColor: 'var(--accent-soft)',
+                            borderColor: 'var(--accent-primary)',
+                            color: 'var(--accent-primary)',
+                          }}
+                        >
+                          Watching: {tag}
+                        </span>
+                      ))}
                     </div>
 
                     <div className="flex items-center gap-1.5">
@@ -781,16 +821,17 @@ export default function DiscoveryTab({
                     {relatedList.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => toggleCluster(article.id)}
-                        className="inline-flex items-center gap-1 text-zinc-300 hover:text-zinc-100 cursor-pointer"
+                        onClick={() =>
+                          setTimelineCluster({
+                            leadArticle: article,
+                            clusterArticles: [article, ...relatedList],
+                          })
+                        }
+                        className="inline-flex items-center gap-1 hover:underline cursor-pointer font-medium"
+                        style={{ color: 'var(--accent-primary)' }}
                       >
                         <Layers className="h-3 w-3" />
                         {COPY.sameStoryOtherSources(relatedList.length)}
-                        {clusterOpen ? (
-                          <ChevronUp className="h-3 w-3" />
-                        ) : (
-                          <ChevronDown className="h-3 w-3" />
-                        )}
                       </button>
                     )}
                   </div>
@@ -876,6 +917,14 @@ export default function DiscoveryTab({
           </div>
         </div>
       )}
+
+      <StoryTimelineDrawer
+        isOpen={Boolean(timelineCluster)}
+        onClose={() => setTimelineCluster(null)}
+        leadArticle={timelineCluster?.leadArticle}
+        clusterArticles={timelineCluster?.clusterArticles || []}
+        onOpenArticle={onOpenArticle}
+      />
     </div>
   );
 }

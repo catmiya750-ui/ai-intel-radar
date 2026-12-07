@@ -1,6 +1,14 @@
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '../constants/settings';
 import { DEFAULT_THEME_ID, VALID_THEME_IDS } from '../constants/themes';
 import { PRODUCT_NAME } from '../constants/branding';
+import { loadBookmarks, saveBookmarks } from './dataFetcher';
+import { loadWatchlist, saveWatchlist } from './watchlist';
+import {
+  getAllHighlights,
+  getAllResearchPapers,
+  upsertHighlights,
+  upsertResearchPapers,
+} from '../services/articlesDB';
 
 export function loadSettings() {
   try {
@@ -167,7 +175,61 @@ export function mergeWithDefaults(candidate) {
 }
 
 export function exportSettingsJson(settings) {
-  const payload = JSON.stringify(settings, null, 2);
+  let savedJobViews = [];
+  try {
+    const rawViews = localStorage.getItem('nous_saved_job_views_v1');
+    savedJobViews = rawViews ? JSON.parse(rawViews) : [];
+  } catch {
+    savedJobViews = [];
+  }
+
+  const payload = JSON.stringify(
+    {
+      ...settings,
+      watchlist: loadWatchlist(),
+      bookmarks: loadBookmarks(),
+      savedJobViews: Array.isArray(savedJobViews) ? savedJobViews : [],
+    },
+    null,
+    2
+  );
+  const blob = new Blob([payload], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${PRODUCT_NAME.toLowerCase()}-settings-backup.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export async function exportAllBackupJson(settings) {
+  let savedJobViews = [];
+  try {
+    const rawViews = localStorage.getItem('nous_saved_job_views_v1');
+    savedJobViews = rawViews ? JSON.parse(rawViews) : [];
+  } catch {
+    savedJobViews = [];
+  }
+
+  const [researchPapers, highlights] = await Promise.all([
+    getAllResearchPapers().catch(() => []),
+    getAllHighlights().catch(() => []),
+  ]);
+
+  const payload = JSON.stringify(
+    {
+      ...settings,
+      watchlist: loadWatchlist(),
+      bookmarks: loadBookmarks(),
+      savedJobViews: Array.isArray(savedJobViews) ? savedJobViews : [],
+      researchPapers: Array.isArray(researchPapers) ? researchPapers : [],
+      highlights: Array.isArray(highlights) ? highlights : [],
+    },
+    null,
+    2
+  );
   const blob = new Blob([payload], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -182,6 +244,81 @@ export function exportSettingsJson(settings) {
 export function parseImportedSettings(jsonText) {
   const parsed = JSON.parse(jsonText);
   return mergeWithDefaults(parsed);
+}
+
+export function importSettingsBackupJson(jsonText) {
+  const parsed = JSON.parse(jsonText);
+  const nextSettings = mergeWithDefaults(parsed?.settings || parsed);
+
+  let nextWatchlist = null;
+  if (Array.isArray(parsed?.watchlist)) {
+    saveWatchlist(parsed.watchlist);
+    nextWatchlist = loadWatchlist();
+  }
+
+  let nextBookmarks = null;
+  if (Array.isArray(parsed?.bookmarks)) {
+    const existing = loadBookmarks();
+    const map = new Map();
+    for (const b of existing) {
+      if (b?.url) map.set(b.url, b);
+    }
+    for (const b of parsed.bookmarks) {
+      if (!b?.url) continue;
+      const prev = map.get(b.url);
+      const mergedHighlights = Array.from(
+        new Set([...(prev?.highlights || []), ...(b.highlights || [])])
+      );
+      map.set(b.url, {
+        ...prev,
+        ...b,
+        highlights: mergedHighlights,
+      });
+    }
+    nextBookmarks = Array.from(map.values());
+    saveBookmarks(nextBookmarks);
+  }
+
+  let nextSavedViews = null;
+  if (Array.isArray(parsed?.savedJobViews)) {
+    try {
+      localStorage.setItem(
+        'nous_saved_job_views_v1',
+        JSON.stringify(parsed.savedJobViews)
+      );
+      nextSavedViews = parsed.savedJobViews;
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  if (Array.isArray(parsed?.researchPapers)) {
+    void upsertResearchPapers(parsed.researchPapers);
+  }
+  if (Array.isArray(parsed?.highlights)) {
+    void upsertHighlights(parsed.highlights);
+  }
+
+  return {
+    settings: nextSettings,
+    watchlist: nextWatchlist,
+    bookmarks: nextBookmarks,
+    savedJobViews: nextSavedViews,
+    researchPapersCount: Array.isArray(parsed?.researchPapers) ? parsed.researchPapers.length : 0,
+    highlightsCount: Array.isArray(parsed?.highlights) ? parsed.highlights.length : 0,
+  };
+}
+
+export async function importSettingsBackupAsync(jsonText) {
+  const result = importSettingsBackupJson(jsonText);
+  const parsed = JSON.parse(jsonText);
+  if (Array.isArray(parsed?.researchPapers)) {
+    await upsertResearchPapers(parsed.researchPapers);
+  }
+  if (Array.isArray(parsed?.highlights)) {
+    await upsertHighlights(parsed.highlights);
+  }
+  return result;
 }
 
 export async function testProviderConnection(settings) {

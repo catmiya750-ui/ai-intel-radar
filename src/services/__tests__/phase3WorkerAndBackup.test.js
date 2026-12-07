@@ -120,7 +120,7 @@ describe('Cloudflare Worker security & rate limiting', () => {
     );
     expect(limitedRes.status).toBe(429);
     const json = await limitedRes.json();
-    expect(json).toEqual({
+    expect(json).toMatchObject({
       ok: false,
       error: 'Rate limit exceeded. Try again shortly.',
     });

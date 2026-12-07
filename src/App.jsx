@@ -13,39 +13,23 @@ import StartupsTab from './components/StartupsTab';
 import DiscoveryTab from './components/DiscoveryTab';
 import ArticleReaderView from './components/ArticleReaderView';
 import MobileNav from './components/MobileNav';
-import TodayTab from './components/TodayTab';
-import MySkillsTab from './components/MySkillsTab';
 import MarketTab from './components/MarketTab';
-import JournalRoadmapTab from './components/JournalRoadmapTab';
+import SavedTab from './components/SavedTab';
 import ExploreDrawer from './components/ExploreDrawer';
-import OnboardingTour, { TOUR_COMPLETED_KEY } from './components/OnboardingTour';
+import ShortcutsModal from './components/ShortcutsModal';
+import CompanyIntelDrawer from './components/CompanyIntelDrawer';
+import OnboardingTour, { hasCompletedTrackATour } from './components/OnboardingTour';
 import ErrorBoundary from './components/ErrorBoundary';
+import { useKeyboardNav } from './hooks/useKeyboardNav';
+import { prefetchArticleMarkdown } from './utils/offlineReaderCache';
 import {
-  deleteGoal,
-  deleteLearningLog,
-  deleteSkill,
+  loadWatchlist,
+  saveWatchlist,
+} from './utils/watchlist';
+import {
   getAllArticles,
-  getAllDemandSnapshots,
-  getAllGoals,
-  getAllLearningLogs,
-  getAllSkills,
   getAllSyncCheckpoints,
-  upsertGoal,
-  upsertGoals,
-  upsertLearningLog,
-  upsertSkill,
-  upsertSkills,
 } from './services/articlesDB';
-import { flattenCachedJobs, loadJobsCacheV2 } from './utils/jobsFetcher';
-import {
-  analyzeMarketSkillStats,
-  calculateRoleReadiness,
-  getTopGapSkills,
-} from './services/gapAnalyzer';
-import { generateAutoRoadmap } from './services/roadmapGenerator';
-import { scoreAndRankArticles } from './services/articleRanker';
-import { SKILL_TAXONOMY } from './data/skillTaxonomy';
-import { loadTargetProfile, saveTargetProfile } from './utils/v2Backup';
 import { runDiscoverySync } from './services/articleSyncManager';
 import { loadSettings, saveSettings } from './utils/settingsStorage';
 import { applyThemeToDocument } from './constants/themes';
@@ -134,6 +118,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [settings, setSettings] = useState(() => loadSettings());
   const [uiPreferences, setUiPreferences] = useState(() => loadUiPreferences());
@@ -141,9 +126,11 @@ export default function App() {
   const [hiringData, setHiringData] = useState(() => getInitialHiringData());
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [bookmarks, setBookmarks] = useState(() => loadBookmarks());
+  const [watchlist, setWatchlist] = useState(() => loadWatchlist());
 
   const [selectedLab, setSelectedLab] = useState(null);
   const [selectedStartup, setSelectedStartup] = useState(null);
+  const [activeCompanyIntel, setActiveCompanyIntel] = useState(null);
 
   const [radarReport, setRadarReport] = useState(() => {
     const cachedReport = loadCachedRadarReport();
@@ -166,15 +153,6 @@ export default function App() {
   const [isSyncingDiscovery, setIsSyncingDiscovery] = useState(false);
   const [isLoadingDiscovery, setIsLoadingDiscovery] = useState(true);
   const [activeReaderArticle, setActiveReaderArticle] = useState(null);
-
-  // Nous v2 Phase 1 & 2: Target Profile, My Skills, Learning Journal, Roadmap Goals & Market Gap Engine
-  const [targetProfile, setTargetProfile] = useState(() => loadTargetProfile());
-  const [skills, setSkills] = useState([]);
-  const [learningLogs, setLearningLogs] = useState([]);
-  const [goals, setGoals] = useState([]);
-  const [demandSnapshots, setDemandSnapshots] = useState([]);
-  const [marketJobs, setMarketJobs] = useState(() => flattenCachedJobs(loadJobsCacheV2()));
-  const [isBuildingRoadmap, setIsBuildingRoadmap] = useState(false);
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
   const [installBannerDismissed, setInstallBannerDismissed] = useState(() => {
     try {
@@ -183,18 +161,20 @@ export default function App() {
       return false;
     }
   });
-  const [tourOpen, setTourOpen] = useState(() => {
-    try {
-      return !localStorage.getItem(TOUR_COMPLETED_KEY);
-    } catch {
-      return false;
-    }
-  });
+  const [tourOpen, setTourOpen] = useState(() => !hasCompletedTrackATour());
 
   useEffect(() => {
     saveSettings(settings);
     applyThemeToDocument(settings?.uiPreferences?.theme);
   }, [settings]);
+
+  useEffect(() => {
+    if (settings?.uiPreferences?.theme !== 'system' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyThemeToDocument('system');
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [settings?.uiPreferences?.theme]);
 
   useEffect(() => {
     try {
@@ -205,185 +185,14 @@ export default function App() {
   }, [uiPreferences]);
 
   useEffect(() => {
-    saveTargetProfile(targetProfile);
-  }, [targetProfile]);
-
-  const reloadV2Stores = useCallback(async () => {
-    const [sk, logs, gl, snaps] = await Promise.all([
-      getAllSkills(),
-      getAllLearningLogs(),
-      getAllGoals(),
-      getAllDemandSnapshots(),
-    ]);
-    setSkills(sk);
-    setLearningLogs(logs);
-    setGoals(gl);
-    setDemandSnapshots(snaps);
-  }, []);
-
-  useEffect(() => {
-    reloadV2Stores().catch(() => { });
-  }, [reloadV2Stores]);
-
-  const handleSaveSkill = async (skillObj) => {
-    await upsertSkill(skillObj);
-    await reloadV2Stores();
-  };
-
-  const handleSaveManySkills = async (list) => {
-    await upsertSkills(list);
-    await reloadV2Stores();
-  };
-
-  const handleDeleteSkill = async (id) => {
-    await deleteSkill(id);
-    await reloadV2Stores();
-  };
-
-  const handleAddLearningLog = async (entry) => {
-    await upsertLearningLog(entry);
-    // Auto-update lastPracticed on linked skills (clearing Stale badge)
-    const linked = new Set(entry.skillIds || []);
-    if (linked.size > 0) {
-      const practicedIso = entry.date
-        ? new Date(entry.date).toISOString()
-        : new Date().toISOString();
-      const updated = skills
-        .filter((s) => linked.has(s.id))
-        .map((s) => ({ ...s, lastPracticed: practicedIso, updatedAt: new Date().toISOString() }));
-      if (updated.length > 0) {
-        await upsertSkills(updated);
-      }
-    }
-    await reloadV2Stores();
-  };
-
-  const handleDeleteLearningLog = async (id) => {
-    await deleteLearningLog(id);
-    await reloadV2Stores();
-  };
-
-  const handleSaveGoal = async (goalObj) => {
-    await upsertGoal(goalObj);
-    await reloadV2Stores();
-  };
-
-  const handleDeleteGoal = async (id) => {
-    await deleteGoal(id);
-    await reloadV2Stores();
-  };
-
-  const marketAnalysis = useMemo(
-    () =>
-      analyzeMarketSkillStats({
-        jobs: marketJobs,
-        targetProfile,
-        demandSnapshots,
-        articles: discoveryArticles,
-        userSkills: skills,
-        learningLogs,
-      }),
-    [marketJobs, targetProfile, demandSnapshots, discoveryArticles, skills, learningLogs]
-  );
-
-  const topGapSkills = useMemo(
-    () => getTopGapSkills(marketAnalysis.stats, targetProfile, 5),
-    [marketAnalysis.stats, targetProfile]
-  );
-
-  const roleReadiness = useMemo(
-    () => calculateRoleReadiness(skills, marketAnalysis.stats),
-    [skills, marketAnalysis.stats]
-  );
-
-  const rankedDiscoveryArticles = useMemo(() => {
-    if (!discoveryArticles.length) return discoveryArticles;
-    const gapSkillIds = topGapSkills.map((g) => g.skillId);
-    if (gapSkillIds.length === 0) return discoveryArticles;
-    return scoreAndRankArticles(discoveryArticles, {
-      taxonomy: settings?.discovery?.taxonomy,
-      weights: settings?.discovery?.rankingWeights,
-      gapSkillIds,
-    }).sort((a, b) => (b.scores?.trending || 0) - (a.scores?.trending || 0));
-  }, [discoveryArticles, topGapSkills, settings?.discovery?.taxonomy, settings?.discovery?.rankingWeights]);
-
-  const handleJobsSynced = useCallback(() => {
-    setMarketJobs(flattenCachedJobs(loadJobsCacheV2()));
-    getAllDemandSnapshots()
-      .then((snaps) => setDemandSnapshots(snaps))
-      .catch(() => { });
-  }, []);
-
-  const handleQuickLogSkill = async (gap) => {
-    if (!gap?.skillId) return;
-    await handleAddLearningLog({
-      id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      topic: `${gap.name} practice session`,
-      sourceType: 'project',
-      sourceUrl: '',
-      skillIds: [gap.skillId],
-      minutesSpent: 30,
-      date: new Date().toISOString().slice(0, 10),
-      note: gap.reason || '',
-    });
-  };
-
-  const handleStartWeeklyGoal = async (gap) => {
-    if (gap?.skillId) {
-      await handleSaveGoal({
-        id: `goal_week_${gap.skillId}_${Date.now()}`,
-        skillId: gap.skillId,
-        title: `Build practical fluency in ${gap.name}`,
-        phase: '30d',
-        completed: false,
-        targetDate: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().slice(0, 10),
-      });
-    }
-    setActiveTab('journal-roadmap');
-  };
-
-  const handleAutoBuildRoadmap = async () => {
-    setIsBuildingRoadmap(true);
-    try {
-      const result = await generateAutoRoadmap(topGapSkills, targetProfile, settings);
-      if (Array.isArray(result?.goals) && result.goals.length > 0) {
-        await upsertGoals(result.goals);
-        await reloadV2Stores();
-      }
-    } finally {
-      setIsBuildingRoadmap(false);
-    }
-  };
-
-  const handleBumpSkillLevel = async (skillId, goalTitle, evidenceUrl) => {
-    const existing = skills.find((s) => s.id === skillId);
-    const tax = SKILL_TAXONOMY.find((t) => t.id === skillId);
-    const nowIso = new Date().toISOString();
-    const nextLevel = Math.min(4, (existing?.level ?? 0) + 1);
-    const nextEvidence = [...(existing?.evidence || [])];
-    if (evidenceUrl || goalTitle) {
-      nextEvidence.push({
-        type: 'project',
-        title: goalTitle || 'Roadmap milestone',
-        url: evidenceUrl || '',
-        hours: 0,
-      });
-    }
-    await handleSaveSkill({
-      id: skillId,
-      name: existing?.name || tax?.name || skillId,
-      category: existing?.category || tax?.category || 'Core',
-      level: nextLevel,
-      targetLevel: Math.max(existing?.targetLevel || 3, nextLevel),
-      lastPracticed: nowIso,
-      evidence: nextEvidence,
-      updatedAt: nowIso,
-    });
-  };
-
-  useEffect(() => {
     saveBookmarks(bookmarks);
   }, [bookmarks]);
+
+  useKeyboardNav({
+    disabled: Boolean(activeReaderArticle || settingsOpen || paletteOpen || exploreOpen),
+    onToggleShortcuts: () => setShortcutsOpen((prev) => !prev),
+    activeTab,
+  });
 
   // Global Ctrl+K / Cmd+K shortcut for Command Palette
   useEffect(() => {
@@ -589,6 +398,9 @@ export default function App() {
       if (exists) {
         return prev.filter((b) => b.url !== item.url);
       }
+      if (item?.url) {
+        prefetchArticleMarkdown(item.url).catch(() => {});
+      }
       return [
         {
           id: item.id,
@@ -597,9 +409,69 @@ export default function App() {
           source: item.source,
           publishedAt: item.publishedAt,
           timestamp: item.timestamp,
+          collection: item.collection || '',
+          highlights: Array.isArray(item.highlights) ? item.highlights : [],
         },
         ...prev,
       ];
+    });
+  };
+
+  const handleUpdateBookmark = (url, patch) => {
+    if (!url) return;
+    if (patch?.collection === 'Must Read') {
+      prefetchArticleMarkdown(url).catch(() => {});
+    }
+    setBookmarks((prev) =>
+      prev.map((b) => (b.url === url ? { ...b, ...patch } : b))
+    );
+  };
+
+  const handleAddBookmarkHighlight = (item, quote) => {
+    const cleanQuote = String(quote || '').trim();
+    if (!item?.url || !cleanQuote) return;
+    setBookmarks((prev) => {
+      const existing = prev.find((b) => b.url === item.url);
+      if (existing) {
+        const nextHighlights = Array.from(
+          new Set([...(existing.highlights || []), cleanQuote])
+        );
+        return prev.map((b) =>
+          b.url === item.url ? { ...b, highlights: nextHighlights } : b
+        );
+      }
+      return [
+        {
+          id: item.id,
+          title: item.title,
+          url: item.url,
+          source: item.source,
+          publishedAt: item.publishedAt,
+          timestamp: item.timestamp,
+          collection: '',
+          highlights: [cleanQuote],
+        },
+        ...prev,
+      ];
+    });
+  };
+
+  const handleAddWatchlistTag = (tag) => {
+    const clean = String(tag || '').trim();
+    if (!clean) return;
+    setWatchlist((prev) => {
+      if (prev.some((t) => t.toLowerCase() === clean.toLowerCase())) return prev;
+      const next = [...prev, clean];
+      saveWatchlist(next);
+      return next;
+    });
+  };
+
+  const handleRemoveWatchlistTag = (tag) => {
+    setWatchlist((prev) => {
+      const next = prev.filter((t) => t !== tag);
+      saveWatchlist(next);
+      return next;
     });
   };
 
@@ -612,37 +484,23 @@ export default function App() {
   );
 
   const renderActiveView = () => {
-    if (activeTab === 'today') {
+    if (activeTab === 'today' || activeTab === 'daily-radar') {
       return (
-        <TodayTab
-          targetProfile={targetProfile}
-          skills={skills}
-          learningLogs={learningLogs}
-          discoveryArticles={rankedDiscoveryArticles}
+        <DailyRadarTab
           intelData={intelData}
-          roleReadiness={roleReadiness}
-          topGapSkills={topGapSkills}
-          isLoadingInitial={isLoadingDiscovery}
-          onSelectTab={setActiveTab}
+          discoveryArticles={discoveryArticles}
+          settings={settings}
+          report={radarReport}
+          isGenerating={isGeneratingRadar}
+          analysisError={analysisError}
+          onGenerateRadar={handleGenerateFreshRadar}
+          onOpenSettings={() => setSettingsOpen(true)}
           onOpenArticle={(article) => setActiveReaderArticle(article)}
-          onOpenExplore={() => setExploreOpen(true)}
-          onQuickLogSkill={handleQuickLogSkill}
-          onStartWeeklyGoal={handleStartWeeklyGoal}
-        />
-      );
-    }
-
-    if (activeTab === 'my-skills') {
-      return (
-        <MySkillsTab
-          skills={skills}
-          learningLogs={learningLogs}
-          marketSkillStats={marketAnalysis.stats}
-          targetProfile={targetProfile}
-          onUpdateTargetProfile={setTargetProfile}
-          onSaveSkill={handleSaveSkill}
-          onSaveManySkills={handleSaveManySkills}
-          onDeleteSkill={handleDeleteSkill}
+          searchQuery={searchQuery}
+          watchlist={watchlist}
+          onAddWatchlistTag={handleAddWatchlistTag}
+          onRemoveWatchlistTag={handleRemoveWatchlistTag}
+          onSelectCompany={setActiveCompanyIntel}
         />
       );
     }
@@ -698,47 +556,11 @@ export default function App() {
           isGeneratingMonthly={isGeneratingMonthly}
           monthlyReportError={monthlyReportError}
           onGenerateMonthlyReport={handleGenerateMonthlyReport}
-          userSkills={skills}
-          targetProfile={targetProfile}
-          marketSkillStats={marketAnalysis.stats}
-          totalTargetJobs={marketAnalysis.totalTargetJobs}
-          isBaselineWeek={marketAnalysis.isBaselineWeek}
-          onJobsSynced={handleJobsSynced}
-          onAddMissingSkill={handleSaveSkill}
-        />
-      );
-    }
-
-    if (activeTab === 'journal-roadmap') {
-      return (
-        <JournalRoadmapTab
-          skills={skills}
-          learningLogs={learningLogs}
-          goals={goals}
-          onAddLearningLog={handleAddLearningLog}
-          onDeleteLearningLog={handleDeleteLearningLog}
-          onSaveGoal={handleSaveGoal}
-          onDeleteGoal={handleDeleteGoal}
-          onAutoBuildRoadmap={handleAutoBuildRoadmap}
-          isBuildingRoadmap={isBuildingRoadmap}
-          onBumpSkillLevel={handleBumpSkillLevel}
-        />
-      );
-    }
-
-    if (activeTab === 'daily-radar') {
-      return (
-        <DailyRadarTab
-          intelData={intelData}
-          discoveryArticles={discoveryArticles}
-          settings={settings}
-          report={radarReport}
-          isGenerating={isGeneratingRadar}
-          analysisError={analysisError}
-          onGenerateRadar={handleGenerateFreshRadar}
-          onOpenSettings={() => setSettingsOpen(true)}
+          watchlist={watchlist}
+          onAddWatchlistTag={handleAddWatchlistTag}
+          onRemoveWatchlistTag={handleRemoveWatchlistTag}
           onOpenArticle={(article) => setActiveReaderArticle(article)}
-          searchQuery={searchQuery}
+          onSelectCompany={setActiveCompanyIntel}
         />
       );
     }
@@ -759,6 +581,10 @@ export default function App() {
           onToggleBookmark={handleToggleBookmark}
           onOpenArticle={(article) => setActiveReaderArticle(article)}
           onOpenSettings={() => setSettingsOpen(true)}
+          watchlist={watchlist}
+          onAddWatchlistTag={handleAddWatchlistTag}
+          onRemoveWatchlistTag={handleRemoveWatchlistTag}
+          onSelectCompany={setActiveCompanyIntel}
         />
       );
     }
@@ -794,6 +620,9 @@ export default function App() {
           searchQuery={searchQuery}
           bookmarkedUrls={bookmarkedUrls}
           onToggleBookmark={handleToggleBookmark}
+          watchlist={watchlist}
+          onSelectCompany={setActiveCompanyIntel}
+          onOpenArticle={(article) => setActiveReaderArticle(article)}
         />
       );
     }
@@ -884,6 +713,18 @@ export default function App() {
       );
     }
 
+    if (activeTab === 'bookmarks') {
+      return (
+        <SavedTab
+          bookmarks={bookmarks}
+          searchQuery={searchQuery}
+          onToggleBookmark={handleToggleBookmark}
+          onUpdateBookmark={handleUpdateBookmark}
+          onOpenArticle={(article) => setActiveReaderArticle(article)}
+        />
+      );
+    }
+
     return (
       <PlaceholderViews
         activeTab={activeTab}
@@ -913,6 +754,7 @@ export default function App() {
         aiProvider={settings.aiProvider}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenExplore={() => setExploreOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -987,23 +829,21 @@ export default function App() {
         discoveryCheckpoints={discoveryCheckpoints}
         isSyncingDiscovery={isSyncingDiscovery}
         onSyncDiscovery={(arg) => triggerDiscoverySync(arg === null ? true : arg)}
-        targetProfile={targetProfile}
-        onV2DataImported={(res) => {
-          if (res?.profile) setTargetProfile(res.profile);
+        onBackupImported={(res) => {
+          if (Array.isArray(res?.watchlist)) setWatchlist(res.watchlist);
           if (Array.isArray(res?.bookmarks)) setBookmarks(res.bookmarks);
-          if (res?.uiPreferences) setUiPreferences(res.uiPreferences);
-          reloadV2Stores();
         }}
-        onReplayTour={() => {
-          try {
-            localStorage.removeItem(TOUR_COMPLETED_KEY);
-          } catch {
-            // Ignore storage errors
-          }
-          setTourOpen(true);
-        }}
+        watchlist={watchlist}
+        onAddWatchlistTag={handleAddWatchlistTag}
+        onRemoveWatchlistTag={handleRemoveWatchlistTag}
         canInstallApp={Boolean(deferredInstallPrompt)}
         onInstallApp={handleInstallApp}
+        onReplayTour={() => setTourOpen(true)}
+      />
+
+      <OnboardingTour
+        isOpen={tourOpen}
+        onClose={() => setTourOpen(false)}
       />
 
       <MobileNav activeTab={activeTab} onSelectTab={setActiveTab} />
@@ -1042,20 +882,35 @@ export default function App() {
         settings={settings}
         density={uiPreferences.density}
         onToggleDensity={setDensity}
+        onToggleTheme={() =>
+          setSettings((prev) => ({
+            ...prev,
+            uiPreferences: {
+              ...prev.uiPreferences,
+              theme:
+                prev.uiPreferences?.theme === 'editorial-paper'
+                  ? 'linear-zinc'
+                  : 'editorial-paper',
+            },
+          }))
+        }
         onSelectTab={(tabId) => setActiveTab(tabId)}
         onOpenSettings={() => setSettingsOpen(true)}
-        onOpenLabDrawer={(lab) => {
-          setActiveTab('ai-labs');
-          setSelectedLab(lab);
-        }}
-        onOpenStartupDrawer={(startup) => {
-          setActiveTab('startups');
-          setSelectedStartup(startup);
-        }}
-        onJumpToLeader={(leader) => {
-          setActiveTab('founders-socials');
-          setSearchQuery(leader.handle);
-        }}
+        discoveryArticles={discoveryArticles}
+        researchPapers={intelData.researchPapers}
+        bookmarks={bookmarks}
+        onOpenArticle={(article) => setActiveReaderArticle(article)}
+      />
+
+      <CompanyIntelDrawer
+        companyName={activeCompanyIntel}
+        onClose={() => setActiveCompanyIntel(null)}
+        discoveryArticles={discoveryArticles}
+        aiLabItems={intelData.aiLabs}
+        watchlist={watchlist}
+        onAddWatchlistTag={handleAddWatchlistTag}
+        onRemoveWatchlistTag={handleRemoveWatchlistTag}
+        onOpenArticle={(article) => setActiveReaderArticle(article)}
       />
 
       <ArticleReaderView
@@ -1066,14 +921,15 @@ export default function App() {
           activeReaderArticle?.url && bookmarkedUrls.has(activeReaderArticle.url)
         )}
         onToggleBookmark={handleToggleBookmark}
-        skills={skills}
-        onMarkAsLearned={handleAddLearningLog}
+        savedHighlights={
+          bookmarks.find((b) => b.url === activeReaderArticle?.url)?.highlights || []
+        }
+        onAddHighlight={handleAddBookmarkHighlight}
       />
 
-      <OnboardingTour
-        isOpen={tourOpen}
-        onClose={() => setTourOpen(false)}
-        onSelectTab={setActiveTab}
+      <ShortcutsModal
+        isOpen={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
     </div>
   );

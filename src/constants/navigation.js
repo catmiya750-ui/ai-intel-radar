@@ -1,35 +1,47 @@
-import { Sun, Layers, Briefcase, BookOpen } from 'lucide-react';
+import {
+  Radar,
+  Compass,
+  BookOpen,
+  Briefcase,
+  Bookmark,
+} from 'lucide-react';
 
 export const PRIMARY_NAV_TABS = [
   {
     id: 'today',
     label: 'Today',
     shortLabel: 'Today',
-    icon: Sun,
-    description: 'Home overview, weekly focus & recommended reading.',
+    icon: Radar,
+    description: 'Daily AI & Tech Radar, top stories & builder briefing.',
   },
   {
-    id: 'my-skills',
-    label: 'My Skills',
-    shortLabel: 'My Skills',
-    icon: Layers,
-    description: 'Skill inventory, 0–4 levels, proof & stale tracking.',
+    id: 'discovery',
+    label: 'Explore News',
+    shortLabel: 'Explore',
+    icon: Compass,
+    description: 'All 7 free sources, clustered stories & live filters.',
+  },
+  {
+    id: 'research-papers',
+    label: 'Research',
+    shortLabel: 'Research',
+    icon: BookOpen,
+    description: 'Open-access arXiv & Hugging Face preprints with Easy Summary.',
   },
   {
     id: 'market',
-    label: 'Market',
-    shortLabel: 'Market',
+    label: 'Live Jobs',
+    shortLabel: 'Jobs',
     icon: Briefcase,
-    description: 'Live company job boards, hiring radar & role demand.',
+    description: 'Live MNC & Startup job boards + Layoffs & Hiring Radar.',
   },
   {
-    id: 'journal-roadmap',
-    label: 'Journal & Roadmap',
-    shortLabel: 'Journal',
-    icon: BookOpen,
-    description: 'Learning log, streak & 30/60/90-day career roadmap.',
+    id: 'bookmarks',
+    label: 'Saved',
+    shortLabel: 'Saved',
+    icon: Bookmark,
+    description: 'Your local vault of bookmarked articles, papers & jobs.',
   },
 ];
 
-// Keep NAV_TABS exported for CommandPalette compatibility
 export const NAV_TABS = PRIMARY_NAV_TABS;

@@ -40,6 +40,13 @@ import {
   mergeRadarArticles,
 } from '../utils/radarGrouping';
 import VerifiedFactBadge from './VerifiedFactBadge';
+import WatchlistBar from './WatchlistBar';
+import { getItemWatchlistHits } from '../utils/watchlist';
+import BriefingModal from './BriefingModal';
+import { flattenCachedJobs, loadJobsCacheV2 } from '../utils/jobsFetcher';
+import { extractMentionedCompanies } from '../utils/companyMatcher';
+import InfoTooltip from './ui/Tooltip';
+import { TOOLTIPS } from '../copy';
 
 export default function DailyRadarTab({
   intelData,
@@ -52,7 +59,12 @@ export default function DailyRadarTab({
   onOpenSettings,
   onOpenArticle,
   searchQuery = '',
+  watchlist = [],
+  onAddWatchlistTag,
+  onRemoveWatchlistTag,
+  onSelectCompany,
 }) {
+  const [briefingOpen, setBriefingOpen] = useState(false);
   const [radarMode, setRadarMode] = useState('today'); // 'today' | 'week'
   const [articleSearch, setArticleSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -186,7 +198,16 @@ export default function DailyRadarTab({
               <h1 className="text-lg font-semibold text-slate-100">
                 Daily Career Radar
               </h1>
-              {radarMode === 'week' ? (
+              <button
+            type="button"
+            onClick={() => setBriefingOpen(true)}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+          >
+            <Newspaper className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+            Generate Daily Brief
+          </button>
+
+          {radarMode === 'week' ? (
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
                   <Calendar className="h-3 w-3" />
                   Last 7 Days · {weekRangeLabel}
@@ -233,6 +254,15 @@ export default function DailyRadarTab({
             </button>
           </div>
 
+          <button
+            type="button"
+            onClick={() => setBriefingOpen(true)}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+          >
+            <Newspaper className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+            Generate Daily Brief
+          </button>
+
           {radarMode === 'week' ? (
             <button
               type="button"
@@ -265,6 +295,14 @@ export default function DailyRadarTab({
         </div>
       </div>
 
+      {onAddWatchlistTag && (
+        <WatchlistBar
+          watchlist={watchlist}
+          onAddTag={onAddWatchlistTag}
+          onRemoveTag={onRemoveWatchlistTag}
+        />
+      )}
+
       {/* Error Banner (e.g. missing API key or 429) */}
       {analysisError && (
         <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3.5 flex items-center justify-between gap-3 text-xs text-rose-300">
@@ -285,27 +323,29 @@ export default function DailyRadarTab({
 
       {/* Quick-Stat Bar (4 Tiles) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-xl bg-zinc-900/90 border border-zinc-800/80 p-4 min-h-[88px] flex items-center justify-between">
+        <div className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-4 min-h-[88px] flex items-center justify-between">
           <div>
-            <div className="text-xs font-medium text-zinc-400">
-              Total Articles Tracked
+            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+              Total Signals Today
+              <InfoTooltip text={TOOLTIPS.todaySignals} />
             </div>
-            <div className="text-2xl font-bold tabular-nums text-zinc-100 mt-1">
+            <div className="text-2xl font-bold tabular-nums text-[var(--text)] mt-1">
               {totalArticles}
             </div>
-            <div className="text-[11px] text-zinc-500 mt-0.5">
-              Labs, News &amp; Builders
+            <div className="text-[11px] text-[var(--muted)] mt-0.5">
+              Collected from live news &amp; official blogs
             </div>
           </div>
-          <div className="h-10 w-10 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-300">
+          <div className="h-10 w-10 rounded-[10px] bg-[var(--bg-surface-elevated)] border border-[var(--line)] flex items-center justify-center text-[var(--text-secondary)]">
             <Newspaper className="h-5 w-5" />
           </div>
         </div>
 
-        <div className="rounded-xl bg-zinc-900/90 border border-zinc-800/80 p-4 min-h-[88px] flex items-center justify-between">
+        <div className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-4 min-h-[88px] flex items-center justify-between">
           <div>
-            <div className="text-xs font-medium text-zinc-400">
+            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
               New Papers Today
+              <InfoTooltip text={TOOLTIPS.todayPapers} />
             </div>
             <div className="text-2xl font-bold tabular-nums text-zinc-100 mt-1">
               {newPapersCount}
@@ -543,7 +583,12 @@ export default function DailyRadarTab({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filteredTopStories.map((story, idx) => (
+              {filteredTopStories.map((story, idx) => {
+                const watchHits = getItemWatchlistHits(story, watchlist);
+                const companies = onSelectCompany
+                  ? extractMentionedCompanies(`${story.title || ''} ${story.publisher || ''}`, 2)
+                  : [];
+                return (
                 <button
                   key={story.id || story.url}
                   type="button"
@@ -558,6 +603,43 @@ export default function DailyRadarTab({
                       <div className="text-xs font-semibold text-slate-100 group-hover:text-cyan-300 transition-colors line-clamp-2">
                         {story.title}
                       </div>
+                      {(watchHits.length > 0 || companies.length > 0) && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {companies.map((comp) => (
+                            <span
+                              key={`c-${comp}`}
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectCompany(comp);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.stopPropagation();
+                                  onSelectCompany(comp);
+                                }
+                              }}
+                              className="text-[10px] font-medium px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-800 hover:border-cyan-400 text-zinc-200 cursor-pointer"
+                            >
+                              {comp}
+                            </span>
+                          ))}
+                          {watchHits.slice(0, 2).map((tag) => (
+                            <span
+                              key={tag}
+                              className="text-[10px] font-semibold px-2 py-0.5 rounded-full border"
+                              style={{
+                                backgroundColor: 'var(--accent-soft)',
+                                borderColor: 'var(--accent-primary)',
+                                color: 'var(--accent-primary)',
+                              }}
+                            >
+                              Watching: {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500 flex-wrap">
                         <span className="text-slate-300 font-medium">
                           {story.publisher || story.source}
@@ -575,7 +657,8 @@ export default function DailyRadarTab({
                   </div>
                   <BookOpenText className="h-3.5 w-3.5 text-slate-500 group-hover:text-cyan-400 shrink-0 mt-1" />
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -711,6 +794,15 @@ export default function DailyRadarTab({
           </div>
         )}
       </section>
+      <BriefingModal
+        isOpen={briefingOpen}
+        onClose={() => setBriefingOpen(false)}
+        articles={discoveryArticles}
+        papers={intelData?.researchPapers || []}
+        jobs={flattenCachedJobs(loadJobsCacheV2())}
+        watchlist={watchlist}
+        settings={settings}
+      />
     </div>
   );
 }

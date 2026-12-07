@@ -1,5 +1,3 @@
-import { extractSkillsFromText } from './skillExtractor';
-
 export const DEFAULT_RANKING_WEIGHTS = {
   relevance: 0.3,
   freshness: 0.25,
@@ -260,12 +258,10 @@ export function scoreAndRankArticles(
     taxonomy = DEFAULT_TAXONOMY,
     weights = DEFAULT_RANKING_WEIGHTS,
     nowMs = Date.now(),
-    gapSkillIds = [],
   } = {}
 ) {
   const w = normalizeWeights(weights);
   const byId = new Map(articles.map((a) => [a.id, a]));
-  const gapSet = new Set(gapSkillIds || []);
 
   return articles.map((article) => {
     const classification = classifyArticle(article, taxonomy);
@@ -279,16 +275,7 @@ export function scoreAndRankArticles(
     const popularity = normalizePopularityScore(article);
     const corroboration = computeCorroborationScore(article, byId);
 
-    let personalFit = 0;
-    if (gapSet.size > 0) {
-      const articleSkills = extractSkillsFromText(
-        `${article.title || ''} ${article.description || ''} ${(article.keywords || []).join(' ')}`
-      );
-      const matches = articleSkills.filter((sid) => gapSet.has(sid)).length;
-      personalFit = matches >= 2 ? 15 : matches === 1 ? 8 : 0;
-    }
-
-    const baseTrending = Math.round(
+    const trending = Math.round(
       relevance * w.relevance +
         freshness * w.freshness +
         popularity * w.popularity +
@@ -309,8 +296,7 @@ export function scoreAndRankArticles(
         popularity,
         credibility: credibility.credibilityScore,
         corroboration,
-        personalFit,
-        trending: Math.max(0, Math.min(100, baseTrending + personalFit)),
+        trending: Math.max(0, Math.min(100, trending)),
       },
     };
   });

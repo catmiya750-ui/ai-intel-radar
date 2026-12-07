@@ -10,6 +10,8 @@ import {
   Loader2,
   Users,
   Sparkles,
+  Code2,
+  FolderOpen,
 } from 'lucide-react';
 import { formatPublishedDate } from '../utils/dataFetcher';
 import { scorePrimaryItem } from '../utils/factVerifier';
@@ -18,6 +20,11 @@ import DensityToggle from './DensityToggle';
 import EmptyStateCard from './EmptyStateCard';
 import VerifiedFactBadge from './VerifiedFactBadge';
 import EasySummaryBox from './EasySummaryBox';
+import ResearchLibrary from '../features/research/ResearchLibrary';
+import LibraryView from '../features/research/LibraryView';
+import { getItemWatchlistHits } from '../utils/watchlist';
+import { extractMentionedCompanies } from '../utils/companyMatcher';
+import { findGithubRepoUrls } from '../utils/paperHelpers';
 
 export default function ResearchPapersTab({
   papers,
@@ -29,7 +36,11 @@ export default function ResearchPapersTab({
   hallucinationEnabled = true,
   bookmarkedUrls,
   onToggleBookmark,
+  watchlist = [],
+  onSelectCompany,
+  onOpenArticle,
 }) {
+  const [viewMode, setViewMode] = useState('library'); // 'library' | 'preprints'
   const [sourceFilter, setSourceFilter] = useState('All');
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [expandedIds, setExpandedIds] = useState(() => new Set());
@@ -97,6 +108,75 @@ export default function ResearchPapersTab({
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-xl border border-[var(--line)] bg-[var(--surface)] p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setViewMode('library')}
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium cursor-pointer transition-colors"
+            style={
+              viewMode === 'library'
+                ? {
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-primary-fg)',
+                  }
+                : { color: 'var(--text-secondary)' }
+            }
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            Search Open-Access Library
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('saved')}
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium cursor-pointer transition-colors"
+            style={
+              viewMode === 'saved'
+                ? {
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-primary-fg)',
+                  }
+                : { color: 'var(--text-secondary)' }
+            }
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            Saved Library
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('preprints')}
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium cursor-pointer transition-colors"
+            style={
+              viewMode === 'preprints'
+                ? {
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-primary-fg)',
+                  }
+                : { color: 'var(--text-secondary)' }
+            }
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Daily Preprints (arXiv &amp; HF)
+          </button>
+        </div>
+      </div>
+
+      {viewMode === 'library' ? (
+        <ResearchLibrary
+          bookmarkedUrls={bookmarkedUrls}
+          onToggleBookmark={onToggleBookmark}
+          onOpenArticle={onOpenArticle}
+          watchlist={watchlist}
+          onSelectCompany={onSelectCompany}
+          settings={settings}
+        />
+      ) : viewMode === 'saved' ? (
+        <LibraryView
+          settings={settings}
+          onSwitchToSearch={() => setViewMode('library')}
+        />
+      ) : (
+        <>
       {/* Header */}
       <div className="rounded-2xl bg-slate-900/60 border border-slate-800/90 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3.5">
@@ -255,7 +335,37 @@ export default function ResearchPapersTab({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {findGithubRepoUrls(`${paper.abstract || ''} ${paper.title || ''} ${paper.url || ''}`).length > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        <Code2 className="h-3 w-3" />
+                        Code Available
+                      </span>
+                    )}
+                    {onSelectCompany &&
+                      extractMentionedCompanies(`${paper.title || ''} ${paper.abstract || ''}`, 2).map((comp) => (
+                        <button
+                          key={`c-${comp}`}
+                          type="button"
+                          onClick={() => onSelectCompany(comp)}
+                          className="text-[10px] font-medium px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-800 hover:border-cyan-400 text-zinc-200 cursor-pointer"
+                        >
+                          {comp}
+                        </button>
+                      ))}
+                    {getItemWatchlistHits(paper, watchlist).slice(0, 2).map((tag) => (
+                      <span
+                        key={tag}
+                        className="text-[10px] font-semibold px-2 py-0.5 rounded-full border"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          borderColor: 'var(--accent-primary)',
+                          color: 'var(--accent-primary)',
+                        }}
+                      >
+                        Watching: {tag}
+                      </span>
+                    ))}
                     <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
                       <Calendar className="h-3 w-3" />
                       {formatPublishedDate(paper.publishedAt, paper.timestamp)}
@@ -382,6 +492,8 @@ export default function ResearchPapersTab({
             );
           })}
         </div>
+      )}
+        </>
       )}
     </div>
   );

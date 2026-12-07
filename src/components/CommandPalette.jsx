@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
-  Cpu,
-  Rocket,
-  Users,
+  Newspaper,
+  BookOpen,
+  Briefcase,
+  Highlighter,
   Settings,
   LayoutGrid,
+  SunMoon,
   ArrowRight,
 } from 'lucide-react';
 import { NAV_TABS } from '../constants/navigation';
-import { AI_LABS_DIRECTORY } from '../constants/aiLabsDirectory';
-import { STARTUPS_DIRECTORY } from '../constants/startupsDirectory';
 import { PRODUCT_NAME } from '../constants/branding';
+import { flattenCachedJobs, loadJobsCacheV2 } from '../utils/jobsFetcher';
 
 export default function CommandPalette({
   isOpen,
@@ -19,11 +20,13 @@ export default function CommandPalette({
   settings,
   density,
   onToggleDensity,
+  onToggleTheme,
   onSelectTab,
   onOpenSettings,
-  onOpenLabDrawer,
-  onOpenStartupDrawer,
-  onJumpToLeader,
+  discoveryArticles = [],
+  researchPapers = [],
+  bookmarks = [],
+  onOpenArticle,
 }) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -39,30 +42,139 @@ export default function CommandPalette({
   const sections = useMemo(() => {
     const q = query.trim().toLowerCase();
 
-    const tabActions = [
+    const articleItems = (q ? discoveryArticles : discoveryArticles.slice(0, 3))
+      .filter(
+        (a) =>
+          !q ||
+          a.title?.toLowerCase().includes(q) ||
+          a.publisher?.toLowerCase().includes(q) ||
+          a.description?.toLowerCase().includes(q)
+      )
+      .slice(0, 6)
+      .map((a) => ({
+        id: `art-${a.id || a.url}`,
+        group: 'Articles & News',
+        label: a.title,
+        meta: a.publisher || a.discoverySource || 'News',
+        icon: Newspaper,
+        run: () => onOpenArticle?.(a),
+      }));
+
+    const paperItems = (q ? researchPapers : researchPapers.slice(0, 3))
+      .filter(
+        (p) =>
+          !q ||
+          p.title?.toLowerCase().includes(q) ||
+          p.abstract?.toLowerCase().includes(q) ||
+          p.authors?.toLowerCase().includes(q)
+      )
+      .slice(0, 5)
+      .map((p) => ({
+        id: `paper-${p.id || p.url}`,
+        group: 'Research Papers',
+        label: p.title,
+        meta: `${p.source || 'arXiv'} · ${p.authors || ''}`.trim(),
+        icon: BookOpen,
+        run: () => onOpenArticle?.({ ...p, isResearchPaper: true }),
+      }));
+
+    const liveJobs = flattenCachedJobs(loadJobsCacheV2());
+    const jobItems = (q ? liveJobs : liveJobs.slice(0, 3))
+      .filter(
+        (j) =>
+          !q ||
+          j.title?.toLowerCase().includes(q) ||
+          j.companyName?.toLowerCase().includes(q) ||
+          j.city?.toLowerCase().includes(q) ||
+          j.location?.toLowerCase().includes(q) ||
+          j.workMode?.toLowerCase().includes(q)
+      )
+      .slice(0, 6)
+      .map((j) => ({
+        id: `job-${j.id}`,
+        group: 'Live Jobs',
+        label: `${j.companyName} — ${j.title}`,
+        meta: `${j.city || j.location || 'Remote'} · ${j.workMode || ''} · Read JD`,
+        icon: Briefcase,
+        run: () => {
+          const richBody = (j.fullDescription || j.description || '').trim();
+          onOpenArticle?.({
+            id: j.id,
+            title: `${j.companyName} — ${j.title}`,
+            url: j.applyUrl,
+            publisher: j.companyName,
+            source: j.companyName,
+            sourceType: 'Primary Source',
+            publishedAt: j.updatedAt,
+            description: j.descriptionSnippet || richBody.slice(0, 220),
+            markdown: richBody
+              ? `# ${j.title}\n\n**Company:** ${j.companyName}  \n**Location:** ${j.location} (${j.workMode})  \n**Experience:** ${j.experienceRequired}\n\n---\n\n${richBody}`
+              : undefined,
+            isJobDescription: true,
+          });
+        },
+      }));
+
+    const bookmarkHits = bookmarks
+      .filter(
+        (b) =>
+          !q ||
+          b.title?.toLowerCase().includes(q) ||
+          (b.highlights || []).some((h) => h.toLowerCase().includes(q))
+      )
+      .slice(0, 4)
+      .map((b) => ({
+        id: `bm-${b.url}`,
+        group: 'Saved Highlights & Quick Actions',
+        label: b.highlights?.[0] ? `"${b.highlights[0]}"` : b.title,
+        meta: `Saved · ${b.title}`,
+        icon: Highlighter,
+        run: () =>
+          onOpenArticle?.({
+            id: b.id || b.url,
+            title: b.title,
+            url: b.url,
+            publisher: b.source,
+            publishedAt: b.publishedAt,
+          }),
+      }));
+
+    const quickActions = [
       ...NAV_TABS.map((t) => ({
         id: `tab-${t.id}`,
-        group: 'Tabs & Actions',
-        label: t.label,
+        group: 'Saved Highlights & Quick Actions',
+        label: `Go to ${t.label}`,
         meta: t.description,
         icon: t.icon,
         run: () => onSelectTab(t.id),
       })),
-      {
-        id: 'action-settings',
-        group: 'Tabs & Actions',
-        label: 'Open Settings',
-        meta: 'Configure AI providers, X keys, RSS feeds & custom lists',
-        icon: Settings,
-        run: () => onOpenSettings(),
-      },
+      ...(onToggleTheme
+        ? [
+            {
+              id: 'action-theme',
+              group: 'Saved Highlights & Quick Actions',
+              label: 'Toggle Dark / Light Theme',
+              meta: `Current: ${settings?.uiPreferences?.theme || 'linear-zinc'}`,
+              icon: SunMoon,
+              run: () => onToggleTheme(),
+            },
+          ]
+        : []),
       {
         id: 'action-density',
-        group: 'Tabs & Actions',
+        group: 'Saved Highlights & Quick Actions',
         label: `Switch to ${density === 'compact' ? 'Cards' : 'Compact'} View`,
         meta: `Currently using ${density} layout`,
         icon: LayoutGrid,
         run: () => onToggleDensity(density === 'compact' ? 'cards' : 'compact'),
+      },
+      {
+        id: 'action-settings',
+        group: 'Saved Highlights & Quick Actions',
+        label: 'Open Settings',
+        meta: 'Configure AI providers, RSS feeds & themes',
+        icon: Settings,
+        run: () => onOpenSettings(),
       },
     ].filter(
       (item) =>
@@ -71,81 +183,27 @@ export default function CommandPalette({
         item.meta.toLowerCase().includes(q)
     );
 
-    const allLabs = [...AI_LABS_DIRECTORY, ...(settings?.customLabs || [])];
-    const labItems = allLabs
-      .filter(
-        (lab) =>
-          !q ||
-          lab.name.toLowerCase().includes(q) ||
-          lab.country.toLowerCase().includes(q) ||
-          lab.matchKeywords?.some((k) => k.toLowerCase().includes(q))
-      )
-      .slice(0, 6)
-      .map((lab) => ({
-        id: `lab-${lab.id}`,
-        group: 'AI Labs',
-        label: lab.name,
-        meta: `${lab.country} · ${lab.focus}`,
-        icon: Cpu,
-        run: () => onOpenLabDrawer(lab),
-      }));
-
-    const allStartups = [...STARTUPS_DIRECTORY, ...(settings?.customStartups || [])];
-    const startupItems = allStartups
-      .filter(
-        (s) =>
-          !q ||
-          s.name.toLowerCase().includes(q) ||
-          s.city.toLowerCase().includes(q) ||
-          s.country.toLowerCase().includes(q) ||
-          s.sector.toLowerCase().includes(q)
-      )
-      .slice(0, 6)
-      .map((s) => ({
-        id: `startup-${s.id}`,
-        group: 'Startups',
-        label: `${s.flag} ${s.name}`,
-        meta: `${s.city} · ${s.sector} · ${s.funding.totalRaised}`,
-        icon: Rocket,
-        run: () => onOpenStartupDrawer(s),
-      }));
-
-    const accounts =
-      settings?.xProviders?.accounts || settings?.xProviders?.handles || [];
-    const leaderItems = accounts
-      .filter(
-        (a) =>
-          !q ||
-          a.name?.toLowerCase().includes(q) ||
-          a.handle.toLowerCase().includes(q) ||
-          a.role?.toLowerCase().includes(q)
-      )
-      .slice(0, 6)
-      .map((a) => ({
-        id: `leader-${a.handle}`,
-        group: 'AI Leaders (50 X Accounts)',
-        label: `${a.name || a.handle} (${a.handle})`,
-        meta: a.role || a.category,
-        icon: Users,
-        run: () => onJumpToLeader(a),
-      }));
-
     return [
-      { title: 'Tabs & Actions', items: tabActions },
-      { title: 'AI Labs', items: labItems },
-      { title: 'Startups', items: startupItems },
-      { title: 'AI Leaders (50 X Accounts)', items: leaderItems },
+      { title: 'Articles & News', items: articleItems },
+      { title: 'Research Papers', items: paperItems },
+      { title: 'Live Jobs', items: jobItems },
+      {
+        title: 'Saved Highlights & Quick Actions',
+        items: [...bookmarkHits, ...quickActions].slice(0, 8),
+      },
     ].filter((sec) => sec.items.length > 0);
   }, [
     query,
     settings,
     density,
+    discoveryArticles,
+    researchPapers,
+    bookmarks,
     onSelectTab,
     onOpenSettings,
     onToggleDensity,
-    onOpenLabDrawer,
-    onOpenStartupDrawer,
-    onJumpToLeader,
+    onToggleTheme,
+    onOpenArticle,
   ]);
 
   const flatItems = useMemo(

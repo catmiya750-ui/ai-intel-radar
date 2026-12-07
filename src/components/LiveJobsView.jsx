@@ -24,20 +24,44 @@ import {
 } from '../constants/jobPortalsConfig';
 import {
   flattenCachedJobs,
-  hydrateTopTargetJobDescriptions,
+  getCompanyHiringPulseMap,
   loadCustomRoles,
   loadJobsCacheV2,
   parseCityAndWorkMode,
   parseExperienceInfo,
-  recordWeeklyDemandSnapshot,
   saveCustomRoles,
   saveJobsCacheV2,
   syncLiveJobPortals,
+  updateJobsPulseSnapshot,
 } from '../utils/jobsFetcher';
-import { calculateJobMatch } from '../services/gapAnalyzer';
-import { SKILL_TAXONOMY } from '../data/skillTaxonomy';
+import { getAllSeenJobIds, markJobsAsSeen } from '../services/articlesDB';
 import { testAndFetchCustomPortal } from '../utils/portalUrlParser';
+import { TOOLTIPS } from '../constants/copy';
+import InfoTooltip from './InfoTooltip';
 import EmptyStateCard from './EmptyStateCard';
+import WatchlistBar from './WatchlistBar';
+import { getItemWatchlistHits } from '../utils/watchlist';
+
+export const SAVED_JOB_VIEWS_KEY = 'nous_saved_job_views_v1';
+
+export function loadSavedJobViews() {
+  try {
+    const raw = localStorage.getItem(SAVED_JOB_VIEWS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSavedJobViews(views = []) {
+  try {
+    localStorage.setItem(SAVED_JOB_VIEWS_KEY, JSON.stringify(views));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const EXPERIENCE_PILLS = [
   { id: 'All Exp', label: 'All Exp' },
@@ -85,10 +109,11 @@ export default function LiveJobsView({
   onAddCustomPortal,
   bookmarkedUrls = new Set(),
   onToggleBookmark,
-  userSkills = [],
-  targetProfile = {},
-  onJobsSynced,
-  onAddMissingSkill,
+  watchlist = [],
+  onAddWatchlistTag,
+  onRemoveWatchlistTag,
+  onOpenArticle,
+  onSelectCompany,
 }) {
   const [jobsCache, setJobsCache] = useState(() => loadJobsCacheV2());
   const [syncProgress, setSyncProgress] = useState({
@@ -99,18 +124,24 @@ export default function LiveJobsView({
 
   const [companyGroup, setCompanyGroup] = useState('All');
   const [locationScope, setLocationScope] = useState('India'); // 'All' | 'India' | 'Global'
-  const [indiaCity, setIndiaCity] = useState(() =>
-    INDIA_CITIES.includes(targetProfile?.targetCity)
-      ? targetProfile.targetCity
-      : 'All India'
-  );
+  const [indiaCity, setIndiaCity] = useState('All India');
   const [roleFilter, setRoleFilter] = useState('All Roles');
-  const [fitModalJob, setFitModalJob] = useState(null);
+  const [freshnessFilter, setFreshnessFilter] = useState('all'); // 'all' | '24h' | '3d'
+  const [watchlistOnly, setWatchlistOnly] = useState(false);
+  const [savedViews, setSavedViews] = useState(() => loadSavedJobViews());
+  const [showSaveViewForm, setShowSaveViewForm] = useState(false);
+  const [saveViewName, setSaveViewName] = useState('');
+  const [seenJobIds, setSeenJobIds] = useState(() => new Set());
+  const [seenLoaded, setSeenLoaded] = useState(false);
 
-  const skillNameMap = useMemo(
-    () => new Map(SKILL_TAXONOMY.map((s) => [s.id, s])),
-    []
-  );
+  useEffect(() => {
+    getAllSeenJobIds()
+      .then((ids) => {
+        setSeenJobIds(ids);
+        setSeenLoaded(true);
+      })
+      .catch(() => setSeenLoaded(true));
+  }, []);
   const [expFilter, setExpFilter] = useState('All Exp');
   const [customRoles, setCustomRoles] = useState(() => loadCustomRoles());
   const [newRoleInput, setNewRoleInput] = useState('');
@@ -136,18 +167,33 @@ export default function LiveJobsView({
           setSyncProgress({ completed, total, syncing: completed < total });
         },
       });
-      const hydrated = await hydrateTopTargetJobDescriptions(
-        updated,
-        targetProfile?.targetRole || '',
-        25
-      );
-      setJobsCache(hydrated);
-      const flat = flattenCachedJobs(hydrated);
-      await recordWeeklyDemandSnapshot(flat, targetProfile);
-      onJobsSynced?.(flat);
+      updateJobsPulseSnapshot(updated);
+      setJobsCache(updated);
     } finally {
       setSyncProgress((prev) => ({ ...prev, syncing: false }));
     }
+  };
+
+  const hiringPulseMap = useMemo(() => getCompanyHiringPulseMap(jobsCache), [jobsCache]);
+
+  const handleReadJd = (job) => {
+    if (!onOpenArticle) return;
+    const richBody = (job.fullDescription || job.description || '').trim();
+    const md = richBody
+      ? `# ${job.title}\n\n**Company:** ${job.companyName}  \n**Location:** ${job.location} (${job.workMode})  \n**Experience:** ${job.experienceRequired}\n\n---\n\n${richBody}`
+      : undefined;
+    onOpenArticle({
+      id: job.id,
+      title: `${job.companyName} — ${job.title}`,
+      url: job.applyUrl,
+      publisher: job.companyName,
+      source: job.companyName,
+      sourceType: 'Primary Source',
+      publishedAt: job.updatedAt,
+      description: job.descriptionSnippet || richBody.slice(0, 220),
+      markdown: md,
+      isJobDescription: true,
+    });
   };
 
   useEffect(() => {
@@ -203,6 +249,16 @@ export default function LiveJobsView({
 
       if (!matchesRoleKeyword(job.title, roleFilter)) return false;
 
+      if (freshnessFilter !== 'all') {
+        const jobMs = Date.parse(job.updatedAt || '');
+        const maxAgeMs = freshnessFilter === '24h' ? 24 * 3600 * 1000 : 3 * 24 * 3600 * 1000;
+        if (Number.isNaN(jobMs) || Date.now() - jobMs > maxAgeMs) return false;
+      }
+
+      if (watchlistOnly && watchlist.length > 0) {
+        if (getItemWatchlistHits(job, watchlist).length === 0) return false;
+      }
+
       if (effectiveSearch) {
         return (
           job.title?.toLowerCase().includes(effectiveSearch) ||
@@ -221,6 +277,9 @@ export default function LiveJobsView({
     indiaCity,
     expFilter,
     roleFilter,
+    freshnessFilter,
+    watchlistOnly,
+    watchlist,
     effectiveSearch,
   ]);
 
@@ -332,7 +391,7 @@ export default function LiveJobsView({
       {/* + Add Company by Career URL */}
       <form
         onSubmit={handleAddPortalByUrl}
-        className="rounded-xl bg-zinc-900/70 border border-zinc-800 p-3.5 space-y-2.5"
+        className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-4 space-y-2.5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5">
@@ -512,8 +571,28 @@ export default function LiveJobsView({
           )}
         </div>
 
-        {/* Experience Level Filter Pills */}
+        {/* Experience Level & Freshness Filter Pills */}
         <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-zinc-800/70">
+          <span className="text-[11px] text-zinc-500 mr-1">Freshness:</span>
+          {[
+            { id: 'all', label: 'All Time' },
+            { id: '24h', label: 'Posted <24h' },
+            { id: '3d', label: 'Last 3 Days' },
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFreshnessFilter(f.id)}
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-medium border transition-colors cursor-pointer ${
+                freshnessFilter === f.id
+                  ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
+                  : 'bg-zinc-900/40 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+          <span className="text-zinc-700 mx-1">|</span>
           <span className="text-[11px] text-zinc-500 mr-1">Experience:</span>
           {EXPERIENCE_PILLS.map((exp) => (
             <button
@@ -604,6 +683,136 @@ export default function LiveJobsView({
         </div>
       </div>
 
+      {/* Saved Job Views + New Since Last Visit */}
+      <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium text-zinc-400 mr-1">Saved Views:</span>
+          {savedViews.map((view) => (
+            <span
+              key={view.id}
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800/80 px-2.5 py-1 text-[11px] text-zinc-200"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setCompanyGroup(view.companyGroup || 'All');
+                  setLocationScope(view.locationScope || 'India');
+                  setIndiaCity(view.indiaCity || 'All India');
+                  setRoleFilter(view.roleFilter || 'All Roles');
+                  setExpFilter(view.expFilter || 'All Exp');
+                  setFreshnessFilter(view.freshnessFilter || 'all');
+                  setWatchlistOnly(Boolean(view.watchlistOnly));
+                  setJobSearch(view.jobSearch || '');
+                }}
+                className="hover:text-cyan-300 cursor-pointer font-medium"
+              >
+                {view.name}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = savedViews.filter((v) => v.id !== view.id);
+                  setSavedViews(next);
+                  saveSavedJobViews(next);
+                }}
+                aria-label={`Remove saved view ${view.name}`}
+                className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+
+          {showSaveViewForm ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = saveViewName.trim();
+                if (!clean) return;
+                const next = [
+                  ...savedViews,
+                  {
+                    id: `view-${Date.now()}`,
+                    name: clean,
+                    companyGroup,
+                    locationScope,
+                    indiaCity,
+                    roleFilter,
+                    expFilter,
+                    freshnessFilter,
+                    watchlistOnly,
+                    jobSearch,
+                  },
+                ];
+                setSavedViews(next);
+                saveSavedJobViews(next);
+                setSaveViewName('');
+                setShowSaveViewForm(false);
+              }}
+              className="inline-flex items-center gap-1"
+            >
+              <input
+                type="text"
+                value={saveViewName}
+                onChange={(e) => setSaveViewName(e.target.value)}
+                placeholder="View name..."
+                autoFocus
+                className="w-32 rounded-lg bg-zinc-950 border border-zinc-700 px-2 py-1 text-[11px] text-zinc-100"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 cursor-pointer"
+              >
+                Pin
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowSaveViewForm(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-dashed border-zinc-700 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+              Save View
+            </button>
+          )}
+        </div>
+
+        {seenLoaded && (() => {
+          const unseenCount = filteredJobs.filter((j) => !seenJobIds.has(j.id)).length;
+          if (unseenCount === 0) return null;
+          return (
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[11px] font-semibold tabular-nums px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                {unseenCount} new since last visit
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ids = allCachedJobs.map((j) => j.id);
+                  await markJobsAsSeen(ids);
+                  setSeenJobIds(new Set([...seenJobIds, ...ids]));
+                }}
+                className="rounded-lg border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-200 cursor-pointer"
+              >
+                Mark all seen
+              </button>
+            </div>
+          );
+        })()}
+      </div>
+
+      {onAddWatchlistTag && (
+        <WatchlistBar
+          watchlist={watchlist}
+          onAddTag={onAddWatchlistTag}
+          onRemoveTag={onRemoveWatchlistTag}
+          showFilterToggle
+          watchlistOnly={watchlistOnly}
+          onToggleWatchlistOnly={setWatchlistOnly}
+        />
+      )}
+
       {/* Main Content: All Jobs vs Group by Company */}
       {viewMode === 'all' ? (
         filteredJobs.length === 0 ? (
@@ -627,7 +836,6 @@ export default function LiveJobsView({
                 publishedAt: job.updatedAt,
                 timestamp: Date.parse(job.updatedAt) || Date.now(),
               };
-              const jobMatch = calculateJobMatch(userSkills, job);
 
               return (
                 <article
@@ -638,27 +846,48 @@ export default function LiveJobsView({
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-xs font-semibold text-zinc-200">
-                        {job.companyName}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        {jobMatch.matchPercent !== null && (
-                          <span
-                            className={`text-[10px] font-semibold tabular-nums px-2 py-0.5 rounded-full border ${
-                              jobMatch.matchPercent >= 75
-                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                                : jobMatch.matchPercent >= 50
-                                ? 'bg-zinc-800 text-zinc-200 border-zinc-700'
-                                : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                            }`}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {onSelectCompany ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectCompany(job.companyName)}
+                            className="text-xs font-semibold text-zinc-200 hover:text-cyan-300 hover:underline cursor-pointer text-left"
                           >
-                            {jobMatch.matchPercent}% Match
+                            {job.companyName}
+                          </button>
+                        ) : (
+                          <span className="text-xs font-semibold text-zinc-200">
+                            {job.companyName}
                           </span>
                         )}
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">
-                          {job.companyGroup}
-                        </span>
+                        {seenLoaded && !seenJobIds.has(job.id) && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/35">
+                            New
+                          </span>
+                        )}
+                        {hiringPulseMap[job.companyId] > 0 && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            +{hiringPulseMap[job.companyId]} new today
+                            <InfoTooltip text={TOOLTIPS.hiringPulse} />
+                          </span>
+                        )}
+                        {getItemWatchlistHits(job, watchlist).slice(0, 2).map((tag) => (
+                          <span
+                            key={tag}
+                            className="text-[10px] font-semibold px-2 py-0.5 rounded-full border"
+                            style={{
+                              backgroundColor: 'var(--accent-soft)',
+                              borderColor: 'var(--accent-primary)',
+                              color: 'var(--accent-primary)',
+                            }}
+                          >
+                            Watching: {tag}
+                          </span>
+                        ))}
                       </div>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">
+                        {job.companyGroup}
+                      </span>
                     </div>
 
                     <h3 className="text-sm font-semibold text-zinc-100 leading-snug">
@@ -685,28 +914,6 @@ export default function LiveJobsView({
                       <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
                         {job.descriptionSnippet}
                       </p>
-                    )}
-
-                    {(jobMatch.matchedSkills.length > 0 ||
-                      jobMatch.missingSkills.length > 0) && (
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        {jobMatch.matchedSkills.slice(0, 3).map((sid) => (
-                          <span
-                            key={`m-${sid}`}
-                            className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/25"
-                          >
-                            ✓ {skillNameMap.get(sid)?.name || sid}
-                          </span>
-                        ))}
-                        {jobMatch.missingSkills.slice(0, 3).map((sid) => (
-                          <span
-                            key={`miss-${sid}`}
-                            className="text-[10px] px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/25"
-                          >
-                            Missing: {skillNameMap.get(sid)?.name || sid}
-                          </span>
-                        ))}
-                      </div>
                     )}
 
                     {isExpanded && (
@@ -742,18 +949,6 @@ export default function LiveJobsView({
                         Details
                       </button>
 
-                      {(jobMatch.matchedSkills.length > 0 ||
-                        jobMatch.missingSkills.length > 0) && (
-                        <button
-                          type="button"
-                          onClick={() => setFitModalJob({ job, jobMatch })}
-                          className="text-xs font-medium cursor-pointer"
-                          style={{ color: 'var(--accent-primary)' }}
-                        >
-                          Check job fit
-                        </button>
-                      )}
-
                       {onToggleBookmark && (
                         <button
                           type="button"
@@ -774,14 +969,25 @@ export default function LiveJobsView({
                       )}
                     </div>
 
-                    <a
-                      href={job.applyUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-3 py-1 text-xs font-semibold text-emerald-300"
-                    >
-                      Apply Official &rarr;
-                    </a>
+                    <div className="flex items-center gap-2">
+                      {onOpenArticle && (
+                        <button
+                          type="button"
+                          onClick={() => handleReadJd(job)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-100 cursor-pointer"
+                        >
+                          Read JD
+                        </button>
+                      )}
+                      <a
+                        href={job.applyUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-3 py-1 text-xs font-semibold text-emerald-300"
+                      >
+                        Apply Official &rarr;
+                      </a>
+                    </div>
                   </div>
                 </article>
               );
@@ -827,9 +1033,16 @@ export default function LiveJobsView({
                         Official Portal
                       </span>
                     ) : (
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
-                        {companyJobs.length} Roles
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {hiringPulseMap[company.id] > 0 && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            +{hiringPulseMap[company.id]} new today
+                          </span>
+                        )}
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                          {companyJobs.length} Roles
+                        </span>
+                      </div>
                     )}
                   </div>
 
@@ -877,120 +1090,6 @@ export default function LiveJobsView({
               </div>
             );
           })}
-        </div>
-      )}
-
-      {/* Check Job Fit Modal */}
-      {fitModalJob && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
-            onClick={() => setFitModalJob(null)}
-          />
-          <div className="relative z-10 w-full max-w-lg rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4 shadow-2xl">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="text-xs font-medium text-[var(--text-secondary)]">
-                  {fitModalJob.job.companyName}
-                </div>
-                <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                  {fitModalJob.job.title}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setFitModalJob(null)}
-                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-3.5 flex items-center justify-between">
-              <span className="text-xs font-medium text-[var(--text-secondary)]">
-                Your Readiness Match
-              </span>
-              <span className="text-lg font-bold tabular-nums text-[var(--text-primary)]">
-                {fitModalJob.jobMatch.matchPercent ?? 0}%
-              </span>
-            </div>
-
-            {fitModalJob.jobMatch.matchedSkills.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-emerald-400">
-                  Skills You Already Have ({fitModalJob.jobMatch.matchedSkills.length})
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {fitModalJob.jobMatch.matchedSkills.map((sid) => (
-                    <span
-                      key={sid}
-                      className="text-xs px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/30"
-                    >
-                      ✓ {skillNameMap.get(sid)?.name || sid}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {fitModalJob.jobMatch.missingSkills.length > 0 && (
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-amber-400">
-                  Missing Skills ({fitModalJob.jobMatch.missingSkills.length}) &mdash; Click to add to My Skills
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {fitModalJob.jobMatch.missingSkills.map((sid) => {
-                    const meta = skillNameMap.get(sid);
-                    return (
-                      <button
-                        key={sid}
-                        type="button"
-                        onClick={() => {
-                          onAddMissingSkill?.({
-                            id: sid,
-                            name: meta?.name || sid,
-                            category: meta?.category || 'Software Engineering',
-                            level: 0,
-                            targetLevel: 3,
-                            lastPracticed: new Date().toISOString(),
-                            evidence: [],
-                            updatedAt: new Date().toISOString(),
-                          });
-                        }}
-                        className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 cursor-pointer"
-                      >
-                        <Plus className="h-3 w-3" />
-                        {meta?.name || sid}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setFitModalJob(null)}
-                className="rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs text-[var(--text-secondary)] cursor-pointer"
-              >
-                Close
-              </button>
-              <a
-                href={fitModalJob.job.applyUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
-                style={{
-                  backgroundColor: 'var(--accent-primary)',
-                  color: 'var(--accent-primary-fg)',
-                }}
-              >
-                Apply Official
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            </div>
-          </div>
         </div>
       )}
     </div>
