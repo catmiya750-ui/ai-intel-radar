@@ -10,7 +10,7 @@ export default function MobileNav({ activeTab, onSelectTab }) {
         borderColor: 'var(--border-subtle)',
       }}
     >
-      <div className="grid grid-cols-5">
+      <div className="grid grid-cols-6">
         {PRIMARY_NAV_TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -20,7 +20,7 @@ export default function MobileNav({ activeTab, onSelectTab }) {
               type="button"
               onClick={() => onSelectTab(tab.id)}
               aria-current={isActive ? 'page' : undefined}
-              className="min-h-[52px] py-1.5 px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-medium cursor-pointer transition-colors"
+              className="min-h-[48px] py-1.5 px-0.5 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer transition-colors"
               style={{
                 color: isActive ? 'var(--accent-primary)' : 'var(--text-secondary)',
               }}

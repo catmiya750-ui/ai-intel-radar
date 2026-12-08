@@ -26,6 +26,11 @@ function saveEasySummaryCache(item, summary) {
   try {
     const raw = localStorage.getItem(EASY_SUMMARIES_CACHE_KEY);
     const all = raw ? JSON.parse(raw) : {};
+    if (all[key]) delete all[key];
+    const keys = Object.keys(all);
+    while (keys.length >= 60) {
+      delete all[keys.shift()];
+    }
     all[key] = summary;
     localStorage.setItem(EASY_SUMMARIES_CACHE_KEY, JSON.stringify(all));
   } catch {

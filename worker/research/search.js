@@ -121,7 +121,11 @@ export async function handleResearchSearch(request, corsHeaders = {}, env = {}) 
       const s2Url = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(
         q
       )}&limit=15&offset=${offset}&fields=title,authors,year,abstract,externalIds,openAccessPdf,citationCount,venue`;
-      const res = await fetchWithTimeout(s2Url);
+      let res = await fetchWithTimeout(s2Url);
+      if (res.status === 429 || res.status === 503) {
+        await new Promise((r) => setTimeout(r, 600));
+        res = await fetchWithTimeout(s2Url);
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       return {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Compass,
   RefreshCw,
@@ -85,6 +85,7 @@ function sourceTypeBadgeClass(sourceType) {
 
 export default function DiscoveryTab({
   articles = [],
+  totalArticleCount,
   checkpoints = {},
   isSyncing = false,
   isInitialLoading = false,
@@ -105,6 +106,12 @@ export default function DiscoveryTab({
   const [watchlistOnly, setWatchlistOnly] = useState(false);
   const [subTab, setSubTab] = useState('all');
   const [localQuery, setLocalQuery] = useState('');
+  const [debouncedLocalQuery, setDebouncedLocalQuery] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedLocalQuery(localQuery), 200);
+    return () => clearTimeout(t);
+  }, [localQuery]);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedPublisher, setSelectedPublisher] = useState('All');
   const [selectedSource, setSelectedSource] = useState('All');
@@ -154,7 +161,10 @@ export default function DiscoveryTab({
     }, 0);
 
     return {
-      totalCollected: articles.length,
+      totalCollected:
+        typeof totalArticleCount === 'number' && totalArticleCount > articles.length
+          ? totalArticleCount
+          : articles.length,
       collectedToday,
       trendingCount,
       techCount,
@@ -165,7 +175,7 @@ export default function DiscoveryTab({
         ? formatRelativeTime(new Date(latestSuccessMs).toISOString())
         : 'Not synced',
     };
-  }, [articles, checkpoints, settings?.discovery?.sources]);
+  }, [articles, totalArticleCount, checkpoints, settings?.discovery?.sources]);
 
   const filterOptions = useMemo(() => {
     const cats = new Set();
@@ -181,7 +191,7 @@ export default function DiscoveryTab({
   }, [articles]);
 
   const filteredArticles = useMemo(() => {
-    const q = `${searchQuery} ${localQuery}`.trim().toLowerCase();
+    const q = `${searchQuery} ${debouncedLocalQuery}`.trim().toLowerCase();
     const nowMs = Date.now();
     const rangeMs =
       dateRange === '24h'
@@ -416,9 +426,9 @@ export default function DiscoveryTab({
             value: `${kpis.techCount} / ${kpis.bizCount}`,
           },
           {
-            label: 'Sources Active / Failed',
-            value: `${kpis.activeSources} / ${kpis.failedSources.length}`,
-            accent: kpis.failedSources.length > 0 ? 'text-rose-400' : 'text-zinc-100',
+            label: 'Sources Active',
+            value: `${kpis.activeSources} / ${kpis.activeSources + kpis.failedSources.length}`,
+            accent: 'text-zinc-100',
           },
           { label: 'Last Sync', value: kpis.lastSyncLabel },
         ].map((tile) => (
@@ -437,14 +447,13 @@ export default function DiscoveryTab({
         ))}
       </div>
 
-      {/* Non-blocking Source Error Banner */}
-      {kpis.failedSources.length > 0 && (
+      {/* Only show inline feed error card if ALL sources failed and 0 cached articles exist */}
+      {kpis.activeSources === 0 && kpis.failedSources.length > 0 && articles.length === 0 && (
         <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-rose-200">
           <div className="flex items-center gap-2 min-w-0">
             <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
             <span className="truncate">
-              {kpis.failedSources.length} source(s) reported errors (
-              {kpis.failedSources.map((s) => s.name || s.sourceId).join(', ')}) — other sources continue normally.
+              All news sources are currently unreachable and no cached articles exist.
             </span>
           </div>
           <button

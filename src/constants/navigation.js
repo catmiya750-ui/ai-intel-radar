@@ -1,6 +1,7 @@
 import {
   Radar,
   Compass,
+  AtSign,
   BookOpen,
   Briefcase,
   Bookmark,
@@ -20,6 +21,13 @@ export const PRIMARY_NAV_TABS = [
     shortLabel: 'Explore',
     icon: Compass,
     description: 'All 7 free sources, clustered stories & live filters.',
+  },
+  {
+    id: 'founders-socials',
+    label: 'X & Founders',
+    shortLabel: 'Founders',
+    icon: AtSign,
+    description: 'Live X / Twitter builder & AI lab signal stream.',
   },
   {
     id: 'research-papers',

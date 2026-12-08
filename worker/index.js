@@ -451,7 +451,7 @@ async function handleArticlesProxyRequest(request) {
       );
     }
 
-    const timeoutMs = targetHost === 'api.gdeltproject.org' ? 18000 : 8000;
+    const timeoutMs = targetHost === 'api.gdeltproject.org' ? 10000 : 8000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 

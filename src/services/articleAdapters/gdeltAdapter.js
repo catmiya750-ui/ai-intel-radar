@@ -3,11 +3,35 @@ import { buildUnifiedArticle, proxyFetch } from './proxyClient';
 let lastGdeltCallMs = 0;
 const MIN_GDELT_INTERVAL_MS = 5000;
 
+const GDELT_CACHE_KEY = 'nous_gdelt_cache_v1';
+
 const GDELT_PRIMARY_URL =
-  'https://api.gdeltproject.org/api/v2/doc/doc?query=(artificial+intelligence+OR+semiconductor+OR+startup+OR+software)+sourcelang:eng&mode=ArtList&maxrecords=25&timespan=24h&sort=DateDesc&format=json';
+  'https://api.gdeltproject.org/api/v2/doc/doc?query=(ai+OR+semiconductor+OR+software)+sourcelang:eng&mode=ArtList&maxrecords=25&timespan=24h&sort=DateDesc&format=json';
 
 const GDELT_FALLBACK_URL =
   'https://api.gdeltproject.org/api/v2/doc/doc?query=technology+sourcelang:eng&mode=ArtList&maxrecords=15&timespan=6h&sort=DateDesc&format=json';
+
+function loadCachedGdeltArticles() {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(GDELT_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedGdeltArticles(articles) {
+  try {
+    if (typeof localStorage === 'undefined' || !Array.isArray(articles) || articles.length === 0) {
+      return;
+    }
+    localStorage.setItem(GDELT_CACHE_KEY, JSON.stringify(articles.slice(0, 25)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function parseGdeltDate(seenDate) {
   if (typeof seenDate !== 'string') return null;
@@ -46,9 +70,14 @@ export async function fetchGdeltArticles({ maxRecords = 25 } = {}) {
     const res = await proxyFetch(primaryUrl);
     data = safeParseGdeltJson(res.text);
   } catch {
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    const fallbackRes = await proxyFetch(GDELT_FALLBACK_URL);
-    data = safeParseGdeltJson(fallbackRes.text);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const fallbackRes = await proxyFetch(GDELT_FALLBACK_URL);
+      data = safeParseGdeltJson(fallbackRes.text);
+    } catch {
+      const cached = loadCachedGdeltArticles();
+      return { articles: cached, fromCache: true };
+    }
   }
 
   const rows = Array.isArray(data?.articles) ? data.articles : [];
@@ -71,6 +100,10 @@ export async function fetchGdeltArticles({ maxRecords = 25 } = {}) {
       contentStatus: 'headline_only',
     });
     if (article) articles.push(article);
+  }
+
+  if (articles.length > 0) {
+    saveCachedGdeltArticles(articles);
   }
 
   return { articles };

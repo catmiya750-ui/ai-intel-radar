@@ -8,6 +8,8 @@ import { DEFAULT_RANKING_WEIGHTS, DEFAULT_TAXONOMY, scoreAndRankArticles } from 
 import {
   getAllArticles,
   getAllSyncCheckpoints,
+  getArticleCount,
+  getRecentArticles,
   pruneOldArticles,
   saveSyncCheckpoint,
   upsertArticles,
@@ -131,10 +133,14 @@ export async function runDiscoverySync({
     await upsertArticles(ranked);
     await pruneOldArticles({ maxAgeDays: 30, maxCount: 5000 });
 
-    const finalArticles = await getAllArticles();
+    const [finalArticles, totalArticleCount] = await Promise.all([
+      getRecentArticles({ limit: 350 }),
+      getArticleCount(),
+    ]);
     return {
       skipped: false,
       articles: finalArticles,
+      totalArticleCount,
       checkpoints: updatedCheckpoints,
       collectedThisRun: collectedArticles.length,
     };

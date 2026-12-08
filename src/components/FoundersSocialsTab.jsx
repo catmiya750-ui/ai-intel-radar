@@ -39,12 +39,12 @@ function ProgressBar({ label, used, limit, colorClass = 'bg-cyan-400' }) {
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between text-[11px]">
-        <span className="text-slate-400 font-medium">{label}</span>
-        <span className="text-slate-200 font-semibold">
+        <span className="text-[var(--muted)] font-medium">{label}</span>
+        <span className="text-[var(--text)] font-semibold">
           {used} / {limit}
         </span>
       </div>
-      <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+      <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-elevated)] overflow-hidden">
         <div
           className={`h-full rounded-full transition-all ${colorClass}`}
           style={{ width: `${pct}%` }}

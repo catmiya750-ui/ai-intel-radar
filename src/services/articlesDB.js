@@ -1,4 +1,4 @@
-﻿const DB_NAME = 'ai_tech_intel_articles_db';
+const DB_NAME = 'ai_tech_intel_articles_db';
 const DB_VERSION = 7;
 const ARTICLES_STORE = 'articles';
 const CHECKPOINTS_STORE = 'syncCheckpoints';
@@ -89,6 +89,29 @@ export async function getAllArticles() {
   const all = await reqToPromise(store.getAll());
   db.close();
   return Array.isArray(all) ? all : [];
+}
+
+export async function getArticleCount() {
+  const db = await openDb().catch(() => null);
+  if (!db) {
+    return memoryArticles.size;
+  }
+  const tx = db.transaction(ARTICLES_STORE, 'readonly');
+  const count = await reqToPromise(tx.objectStore(ARTICLES_STORE).count());
+  db.close();
+  return Number(count) || 0;
+}
+
+export async function getRecentArticles({ limit = 350 } = {}) {
+  const all = await getAllArticles();
+  if (all.length <= limit) return all;
+  return [...all]
+    .sort((a, b) => {
+      const scoreDiff = (b.scores?.trending || 0) - (a.scores?.trending || 0);
+      if (scoreDiff !== 0) return scoreDiff;
+      return Date.parse(b.publishedAt || 0) - Date.parse(a.publishedAt || 0);
+    })
+    .slice(0, limit);
 }
 
 export async function upsertArticles(articles = []) {

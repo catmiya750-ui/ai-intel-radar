@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 import SettingsModal from './components/SettingsModal';
@@ -27,8 +27,9 @@ import {
   saveWatchlist,
 } from './utils/watchlist';
 import {
-  getAllArticles,
   getAllSyncCheckpoints,
+  getArticleCount,
+  getRecentArticles,
 } from './services/articlesDB';
 import { runDiscoverySync } from './services/articleSyncManager';
 import { loadSettings, saveSettings } from './utils/settingsStorage';
@@ -120,6 +121,10 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [totalArticleCount, setTotalArticleCount] = useState(0);
+  const syncTimerRef = useRef(null);
+  const xTimerRef = useRef(null);
   const [settings, setSettings] = useState(() => loadSettings());
   const [uiPreferences, setUiPreferences] = useState(() => loadUiPreferences());
   const [intelData, setIntelData] = useState(() => loadCachedIntel() || EMPTY_INTEL);
@@ -242,6 +247,22 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearchQuery(searchQuery), 200);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  const sourceHealth = useMemo(() => {
+    const cpList = Object.values(discoveryCheckpoints || {});
+    const total = cpList.length;
+    const failed = cpList.filter((c) => c?.status === 'error').length;
+    return {
+      active: Math.max(0, total - failed),
+      total,
+      hasIssues: failed > 0,
+    };
+  }, [discoveryCheckpoints]);
+
   const triggerDiscoverySync = useCallback(
     async (forceAllOrIds = false) => {
       setIsSyncingDiscovery(true);
@@ -257,6 +278,9 @@ export default function App() {
         });
         if (!res?.skipped && Array.isArray(res?.articles)) {
           setDiscoveryArticles(res.articles);
+          if (typeof res.totalArticleCount === 'number') {
+            setTotalArticleCount(res.totalArticleCount);
+          }
           if (res.checkpoints) setDiscoveryCheckpoints(res.checkpoints);
         }
       } finally {
@@ -270,13 +294,15 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const [cachedArticles, cachedCheckpoints] = await Promise.all([
-          getAllArticles(),
+        const [cachedArticles, cachedCheckpoints, count] = await Promise.all([
+          getRecentArticles({ limit: 350 }),
           getAllSyncCheckpoints(),
+          getArticleCount(),
         ]);
         if (!cancelled) {
           setDiscoveryArticles(cachedArticles);
           setDiscoveryCheckpoints(cachedCheckpoints);
+          setTotalArticleCount(count);
           setIsLoadingDiscovery(false);
         }
         await triggerDiscoverySync(false);
@@ -285,13 +311,17 @@ export default function App() {
       }
     })();
 
-    const timer = setInterval(() => {
+    if (syncTimerRef.current) clearInterval(syncTimerRef.current);
+    syncTimerRef.current = setInterval(() => {
       triggerDiscoverySync(false);
     }, 5 * 60 * 1000);
 
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (syncTimerRef.current) {
+        clearInterval(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
     };
   }, [triggerDiscoverySync]);
 
@@ -347,13 +377,19 @@ export default function App() {
     if (countdown.ready) {
       runXRefresh(false);
     }
-    const interval = setInterval(() => {
+    if (xTimerRef.current) clearInterval(xTimerRef.current);
+    xTimerRef.current = setInterval(() => {
       const latest = loadXRuntime();
       if (getNextRefreshCountdown(latest.lastFetchedAt).ready) {
         runXRefresh(false);
       }
     }, Math.min(FIVE_HOURS_MS, 15 * 60 * 1000));
-    return () => clearInterval(interval);
+    return () => {
+      if (xTimerRef.current) {
+        clearInterval(xTimerRef.current);
+        xTimerRef.current = null;
+      }
+    };
   }, [runXRefresh, xRuntime?.lastFetchedAt]);
 
   const handleResetXUsage = (providerId) => {
@@ -496,7 +532,7 @@ export default function App() {
           onGenerateRadar={handleGenerateFreshRadar}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenArticle={(article) => setActiveReaderArticle(article)}
-          searchQuery={searchQuery}
+          searchQuery={debouncedSearchQuery}
           watchlist={watchlist}
           onAddWatchlistTag={handleAddWatchlistTag}
           onRemoveWatchlistTag={handleRemoveWatchlistTag}
@@ -514,7 +550,7 @@ export default function App() {
           onChangeDensity={setDensity}
           selectedStartup={selectedStartup}
           onSelectStartup={setSelectedStartup}
-          searchQuery={searchQuery}
+          searchQuery={debouncedSearchQuery}
           onSearchChange={setSearchQuery}
           bookmarkedUrls={bookmarkedUrls}
           onToggleBookmark={handleToggleBookmark}
@@ -569,6 +605,7 @@ export default function App() {
       return (
         <DiscoveryTab
           articles={discoveryArticles}
+          totalArticleCount={totalArticleCount}
           checkpoints={discoveryCheckpoints}
           isSyncing={isSyncingDiscovery}
           isInitialLoading={isLoadingDiscovery}
@@ -576,7 +613,7 @@ export default function App() {
           settings={settings}
           density={uiPreferences.density}
           onChangeDensity={setDensity}
-          searchQuery={searchQuery}
+          searchQuery={debouncedSearchQuery}
           bookmarkedUrls={bookmarkedUrls}
           onToggleBookmark={handleToggleBookmark}
           onOpenArticle={(article) => setActiveReaderArticle(article)}
@@ -673,7 +710,7 @@ export default function App() {
           onChangeDensity={setDensity}
           selectedStartup={selectedStartup}
           onSelectStartup={setSelectedStartup}
-          searchQuery={searchQuery}
+          searchQuery={debouncedSearchQuery}
           onSearchChange={setSearchQuery}
           bookmarkedUrls={bookmarkedUrls}
           onToggleBookmark={handleToggleBookmark}
@@ -766,6 +803,7 @@ export default function App() {
           onRefresh={() => refreshAllData(settings.rssFeeds, settings.companySlugs)}
           isRefreshing={isRefreshing}
           freshnessLine={freshnessLine}
+          sourceHealth={sourceHealth}
           onOpenSettings={() => setSettingsOpen(true)}
         />
 

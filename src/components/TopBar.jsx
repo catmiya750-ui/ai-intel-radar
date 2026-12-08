@@ -8,6 +8,7 @@ export default function TopBar({
   onRefresh,
   isRefreshing,
   freshnessLine,
+  sourceHealth,
   onOpenSettings,
 }) {
   return (
@@ -64,8 +65,26 @@ export default function TopBar({
         </button>
       </div>
 
-      {/* Right: Calm Freshness Line + Refresh + Settings */}
+      {/* Right: Calm Freshness Line + Source Health Pill + Refresh + Settings */}
       <div className="flex items-center gap-2.5 shrink-0">
+        {sourceHealth && sourceHealth.total > 0 && (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title="Open Source Health logs in Settings"
+            className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--muted)] hover:text-[var(--text)] cursor-pointer transition-colors"
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{
+                backgroundColor: sourceHealth.hasIssues ? 'var(--warn)' : 'var(--good)',
+              }}
+            />
+            <span>
+              {sourceHealth.active}/{sourceHealth.total} sources active
+            </span>
+          </button>
+        )}
         {freshnessLine && (
           <span className="hidden xl:inline-block text-xs text-zinc-500">
             {freshnessLine}
